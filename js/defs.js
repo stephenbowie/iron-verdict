@@ -2,6 +2,7 @@
 var MC = globalThis.MC || (globalThis.MC = {});
 (function () {
   MC.DT = 1 / 30;
+  MC.PACE = 0.7; // overall game speed: lower is slower (movement, combat, building)
   MC.PLAYER_COLORS = ['#2f8fff', '#e8352e', '#3fbf4a', '#f5b301', '#9b5cff', '#ff6a13', '#17c7c7', '#d9dde0'];
 
   MC.FACTIONS = {

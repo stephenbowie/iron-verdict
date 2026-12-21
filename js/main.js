@@ -69,7 +69,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const { game, ais, ui, net } = session;
       if (!ui.paused && !game.over) {
         // online games always run at normal speed, so both sides stay together
-        session.acc += dt * (net ? 1 : ui.speed);
+        session.acc += dt * MC.PACE * (net ? 1 : ui.speed);
         if (net) {
           const due = Math.floor(session.acc / MC.DT);
           const done = pump(Math.min(8, due));

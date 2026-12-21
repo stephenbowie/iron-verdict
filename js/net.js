@@ -194,7 +194,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const cfg = {
         players, humans, mapSize, theme: theme.value, credits: Number(credits.value),
         superweapons: !!supers.value, crates: !!crates.value, seed: 1 + Math.floor(Math.random() * 99999),
-        delay: Math.max(5, Math.min(20, Math.ceil((worst + 100) / (MC.DT * 1000)))),
+        delay: Math.max(5, Math.min(20, Math.ceil((worst + 100) / (MC.DT * 1000 / MC.PACE)))),
       };
       guests.forEach((g, i) => { g.pid = i + 1; send(g.conn, { type: 'start', cfg, you: g.pid }); });
       begin(cfg, 0);
