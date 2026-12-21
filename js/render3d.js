@@ -1,0 +1,3444 @@
+// IRON VERDICT — 3D renderer (three.js, WebGL2). Replaces MC.Renderer when available; the
+// Canvas 2D renderer in render.js stays as the fallback. Read-only towards the sim.
+var MC = globalThis.MC || (globalThis.MC = {});
+(function () {
+  'use strict';
+  if (typeof THREE === 'undefined' || typeof document === 'undefined' || !MC.Renderer) return;
+  try { if (!document.createElement('canvas').getContext('webgl2')) return; } catch (e) { return; }
+
+  const R2D = MC.Renderer, ART2D = MC.Art;
+  const TAU = Math.PI * 2;
+  const PITCH = 55 * Math.PI / 180, SINP = Math.sin(PITCH), COSP = Math.cos(PITCH);
+  const PX = 56;                       // pixels per tile at zoom 1 (close, so models read)
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const smooth = (a, b, v) => { const k = clamp((v - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+  function hash(x, y, s) {
+    let h = (x * 374761393 + y * 668265263 + (s || 0) * 1442695041) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+  const NT = new Float32Array(65536);
+  for (let i = 0; i < 65536; i++) NT[i] = hash(i & 255, i >> 8, 7);
+  function noise(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = NT[(xi & 255) | ((yi & 255) << 8)], b = NT[((xi + 1) & 255) | ((yi & 255) << 8)];
+    const c = NT[(xi & 255) | (((yi + 1) & 255) << 8)], d = NT[((xi + 1) & 255) | (((yi + 1) & 255) << 8)];
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  }
+  const fbm = (x, y) => noise(x, y) * 0.55 + noise(x * 2.13 + 17, y * 2.13 + 5) * 0.3 + noise(x * 4.7 + 3, y * 4.7 + 29) * 0.15;
+  const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+  // ---------------------------------------------------------------- geometry builder
+  // material: [color, roughness, metalness, emissive, teamMask]
+  // kind: 0 painted armour, 1 concrete, 2 rock, 3 cloth, 4 bare metal, 5 rubber/skin, 6 wood, 7 brick, 8 emissive/glass
+  const mat = (c, r, m, e, t, k) => ({ c: new THREE.Color(c), r: r == null ? 0.7 : r, m: m || 0, e: e || 0, t: t || 0, k: k != null ? k : e > 0.5 ? 8 : m >= 0.7 ? 4 : m >= 0.08 ? 0 : 1 });
+  const M = {
+    steel: mat('#626d74', 0.55, 0.55), steelD: mat('#394046', 0.6, 0.55), steelL: mat('#878f92', 0.5, 0.6),
+    iron: mat('#655f48', 0.68, 0.4), ironD: mat('#34302b', 0.62, 0.55), ironL: mat('#7c7359', 0.62, 0.4),
+    rust: mat('#5e3420', 0.82, 0.35), gun: mat('#232425', 0.42, 0.8), black: mat('#0e0e0f', 0.65, 0.3, 0, 0, 5),
+    metal: mat('#80858a', 0.36, 0.9), brass: mat('#94763a', 0.4, 0.85), copper: mat('#8a5434', 0.42, 0.8),
+    rubber: mat('#181716', 0.95, 0, 0, 0, 5), glass: mat('#0d1d24', 0.08, 0.6, 0.15, 0, 8),
+    conc: mat('#8a867f', 0.93, 0), concD: mat('#56534e', 0.95, 0), concL: mat('#9e998f', 0.92, 0),
+    olive: mat('#474d30', 0.8, 0.15), tan: mat('#786844', 0.92, 0, 0, 0, 3), wood: mat('#4c3626', 0.9, 0, 0, 0, 6),
+    brick: mat('#6e3f30', 0.95, 0, 0, 0, 7), white: mat('#a8a69c', 0.72, 0.1), red: mat('#6e1a12', 0.6, 0.15),
+    yellow: mat('#96761c', 0.65, 0.2), skin: mat('#8e654a', 0.8, 0, 0, 0, 5), boot: mat('#1d1914', 0.85, 0.05, 0, 0, 3), helm: mat('#3d4438', 0.6, 0.3),
+    team: mat('#ffffff', 0.6, 0.25, 0.02, 1, 0), teamD: mat('#a0a0a0', 0.65, 0.25, 0, 1, 0), teamG: mat('#ffffff', 0.3, 0, 0.9, 1, 8),
+    cyan: mat('#48c4e0', 0.3, 0, 1.25), roof: mat('#5a5c58', 0.72, 0.3), orange: mat('#ff7a14', 0.4, 0, 1.8), redG: mat('#e0200f', 0.4, 0, 1.9),
+    green: mat('#5a9a22', 0.4, 0, 0.65, 0, 8), violet: mat('#9a4ae0', 0.4, 0, 0.9), warm: mat('#ffb85a', 0.5, 0, 1.1),
+    ice: mat('#a8d8ee', 0.12, 0.3, 0.55, 0, 8), frost: mat('#8c9aa2', 0.55, 0.45),
+    leaf: mat('#26361f', 0.95, 0, 0, 0, 3), leaf2: mat('#37451f', 0.95, 0, 0, 0, 3), leaf3: mat('#474b28', 0.95, 0, 0, 0, 3),
+    grass1: mat('#55562e', 0.95, 0, 0, 0, 3), grass2: mat('#6e6338', 0.95, 0, 0, 0, 3),
+    bark: mat('#33271d', 0.95, 0, 0, 0, 6), rock: mat('#77726a', 0.94, 0.02, 0, 0, 2), rockD: mat('#57534d', 0.96, 0.02, 0, 0, 2),
+    ore: mat('#c0902e', 0.34, 0.85, 0.14), ore2: mat('#80581e', 0.45, 0.8, 0.06), gem: mat('#6e3a68', 0.14, 0.7, 0.22, 0, 8), gem2: mat('#2c626c', 0.14, 0.7, 0.22, 0, 8),
+  };
+  const ZERO = [0, 0, 0];
+  const _v = new THREE.Vector3(), _n = new THREE.Vector3(), _nm = new THREE.Matrix3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+  const xf = (x, y, z, rx, ry, rz) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), _q.setFromEuler(_e.set(rx || 0, ry || 0, rz || 0)), new THREE.Vector3(1, 1, 1));
+
+  class Geo {
+    constructor() { this.pos = []; this.nor = []; this.col = []; this.aux = []; this.anim = []; this.kind = []; this.uv = []; }
+    vert(p, n, m, anim) {
+      this.pos.push(p.x, p.y, p.z); this.nor.push(n.x, n.y, n.z);
+      this.col.push(m.c.r, m.c.g, m.c.b); this.aux.push(m.r, m.m, m.e, m.t);
+      this.anim.push(anim[0], anim[1], anim[2]); this.kind.push(m.k);
+    }
+    // append a three.js geometry transformed by matrix
+    add(g, matrix, m, anim) {
+      const src = g.index ? g.toNonIndexed() : g;
+      const p = src.attributes.position, n = src.attributes.normal;
+      _nm.getNormalMatrix(matrix);
+      for (let i = 0; i < p.count; i++) {
+        _v.fromBufferAttribute(p, i).applyMatrix4(matrix);
+        _n.fromBufferAttribute(n, i).applyMatrix3(_nm).normalize();
+        this.vert(_v, _n, m, anim || ZERO);
+      }
+    }
+    // flat polygon of a convex solid centred on c (winding fixed automatically)
+    face(pts, c, matrix, m, anim) {
+      const P = pts.map((q) => new THREE.Vector3(q[0], q[1], q[2]).applyMatrix4(matrix));
+      const C = new THREE.Vector3(c[0], c[1], c[2]).applyMatrix4(matrix);
+      const n = new THREE.Vector3().subVectors(P[1], P[0]).cross(new THREE.Vector3().subVectors(P[2], P[0]));
+      for (let i = 3; i < P.length && n.lengthSq() < 1e-12; i++) n.subVectors(P[2], P[0]).cross(new THREE.Vector3().subVectors(P[i], P[0]));
+      n.normalize();
+      const mid = new THREE.Vector3(); for (const p of P) mid.add(p); mid.divideScalar(P.length).sub(C);
+      if (n.dot(mid) < 0) { P.reverse(); n.negate(); }
+      for (let i = 1; i < P.length - 1; i++) for (const p of [P[0], P[i], P[i + 1]]) this.vert(p, n, m, anim || ZERO);
+    }
+    build() {
+      const g = new THREE.BufferGeometry();
+      const A = (a, n) => new THREE.BufferAttribute(new Float32Array(a), n);
+      g.setAttribute('position', A(this.pos, 3)); g.setAttribute('normal', A(this.nor, 3));
+      if (this.uv.length) { g.setAttribute('color', A(this.col, 3)); g.setAttribute('uv', A(this.uv, 2)); }
+      else { g.setAttribute('aCol', A(this.col, 3)); g.setAttribute('aAux', A(this.aux, 4)); g.setAttribute('aAnim', A(this.anim, 3)); g.setAttribute('aKind', A(this.kind, 1)); }
+      g.computeBoundingBox();
+      return g;
+    }
+    get empty() { return !this.pos.length; }
+  }
+
+  const cylCache = new Map();
+  const cylGeo = (rt, rb, h, seg) => {
+    const k = rt + ',' + rb + ',' + h + ',' + seg;
+    let g = cylCache.get(k);
+    if (!g) { g = new THREE.CylinderGeometry(rt, rb, h, seg).toNonIndexed(); if (seg <= 8) g.computeVertexNormals(); cylCache.set(k, g); }
+    return g;
+  };
+
+  // Shape helpers bound to one Geo. Model faces +x, y is up, units are tiles.
+  function shapes(G) {
+    const S = { G };
+    // chamfered box, y = bottom
+    S.box = (x, y, z, sx, sy, sz, m, o) => {
+      o = o || {};
+      const hx = sx / 2, hy = sy / 2, hz = sz / 2;
+      const b = o.b != null ? o.b : Math.min(0.035, Math.min(sx, sy, sz) * 0.22);
+      const T = xf(x, y + hy, z, o.rx, o.ry, o.rz), an = o.anim, C = [0, 0, 0];
+      const X = (i, j, k) => [i * hx, j * (hy - b), k * (hz - b)], Y = (i, j, k) => [i * (hx - b), j * hy, k * (hz - b)], Z = (i, j, k) => [i * (hx - b), j * (hy - b), k * hz];
+      for (const s of [-1, 1]) {
+        G.face([X(s, -1, -1), X(s, -1, 1), X(s, 1, 1), X(s, 1, -1)], C, T, m, an);
+        G.face([Y(-1, s, -1), Y(-1, s, 1), Y(1, s, 1), Y(1, s, -1)], C, T, m, an);
+        G.face([Z(-1, -1, s), Z(-1, 1, s), Z(1, 1, s), Z(1, -1, s)], C, T, m, an);
+      }
+      if (b <= 0) return S;
+      for (const i of [-1, 1]) for (const j of [-1, 1]) {
+        G.face([X(i, j, -1), X(i, j, 1), Y(i, j, 1), Y(i, j, -1)], C, T, m, an);
+        G.face([Y(-1, i, j), Y(1, i, j), Z(1, i, j), Z(-1, i, j)], C, T, m, an);
+        G.face([X(i, -1, j), X(i, 1, j), Z(i, 1, j), Z(i, -1, j)], C, T, m, an);
+        for (const k of [-1, 1]) G.face([X(i, j, k), Y(i, j, k), Z(i, j, k)], C, T, m, an);
+      }
+      return S;
+    };
+    // convex prism/frustum from an xz outline; top outline scaled by (tx,tz) and shifted dx
+    S.prism = (pts, y, h, m, o) => {
+      o = o || {};
+      let cx = 0, cz = 0; for (const p of pts) { cx += p[0] / pts.length; cz += p[1] / pts.length; }
+      const tx = o.tx == null ? 1 : o.tx, tz = o.tz == null ? tx : o.tz;
+      const lo = pts.map((p) => [p[0], y, p[1]]);
+      const hi = pts.map((p) => [cx + (p[0] - cx) * tx + (o.dx || 0), y + h, cz + (p[1] - cz) * tz + (o.dz || 0)]);
+      const C = [cx, y + h / 2, cz], I = new THREE.Matrix4();
+      G.face(lo, C, I, m, o.anim); G.face(hi, C, I, m, o.anim);
+      for (let i = 0; i < pts.length; i++) { const j = (i + 1) % pts.length; G.face([lo[i], lo[j], hi[j], hi[i]], C, I, m, o.anim); }
+      return S;
+    };
+    // cylinder. axis 'y': y is bottom. axis 'x'/'z': (x,y,z) is the centre. r2 = radius at the far end.
+    S.cyl = (x, y, z, r, h, m, o) => {
+      o = o || {};
+      const g = cylGeo(o.r2 == null ? r : o.r2, r, h, o.seg || 14);
+      const a = o.axis || 'y';
+      G.add(g, a === 'y' ? xf(x, y + h / 2, z, o.rx, o.ry, o.rz) : a === 'x' ? xf(x, y, z, 0, 0, -Math.PI / 2) : xf(x, y, z, Math.PI / 2, 0, 0), m, o.anim);
+      return S;
+    };
+    S.ball = (x, y, z, r, m, o) => {
+      o = o || {};
+      const g = new THREE.SphereGeometry(r, o.seg || 14, o.rows || 10, 0, TAU, 0, o.half ? Math.PI / 2 : Math.PI);
+      const mm = xf(x, y, z, o.rx, o.ry, o.rz); mm.scale(_v.set(o.sx || 1, o.sy || 1, o.sz || 1));
+      G.add(g, mm, m, o.anim);
+      return S;
+    };
+    S.ico = (x, y, z, r, m, o) => {
+      o = o || {};
+      const g = new THREE.IcosahedronGeometry(r, o.d || 0); g.computeVertexNormals();
+      const mm = xf(x, y, z, o.rx, o.ry, o.rz); mm.scale(_v.set(o.sx || 1, o.sy || 1, o.sz || 1));
+      G.add(g, mm, m, o.anim);
+      return S;
+    };
+    S.cone = (x, y, z, r, h, m, o) => S.cyl(x, y, z, r, h, m, Object.assign({ r2: 0.001 }, o));
+    // round bar between two points
+    S.rod = (a, b, r, m, o) => {
+      o = o || {};
+      const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length() || 0.001;
+      const mm = new THREE.Matrix4().compose(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2),
+        new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(len)), new THREE.Vector3(1, 1, 1));
+      G.add(cylGeo(o.r2 == null ? r : o.r2, r, len, o.seg || 6), mm, m, o.anim);
+      return S;
+    };
+    S.torus = (x, y, z, R, r, m, o) => {
+      o = o || {};
+      const g = new THREE.TorusGeometry(R, r, o.seg || 8, o.n || 28, o.arc || TAU);
+      G.add(g, xf(x, y, z, o.rx, o.ry, o.rz), m, o.anim);
+      return S;
+    };
+    return S;
+  }
+
+  // A model is a list of parts. body/turret/spin each is one merged geometry.
+  function makeModel(build) {
+    const parts = [];
+    const api = {
+      part(kind, pivot, extra) {
+        const G = new Geo(), p = Object.assign({ kind, G, pivot: pivot || [0, 0, 0] }, extra);
+        parts.push(p);
+        return shapes(G);
+      },
+      // raw geometry with uv, drawn with the alpha-cut foliage material
+      leaves() {
+        let p = parts.find((q) => q.kind === 'leaf');
+        if (!p) { p = { kind: 'leaf', G: new Geo(), pivot: [0, 0, 0] }; parts.push(p); }
+        return p.G;
+      },
+      muzzle: [0.5, 0.4],
+    };
+    api.body = api.part('body');
+    build(api);
+    let h = 0.3;
+    const out = [];
+    for (const p of parts) {
+      if (p.G.empty) continue;
+      const geo = p.G.build();
+      h = Math.max(h, geo.boundingBox.max.y + p.pivot[1]);
+      out.push({ kind: p.kind, geo, pivot: p.pivot, speed: p.speed || 0, axis: p.axis || 'y' });
+    }
+    return { parts: out, h, muzzle: api.muzzle };
+  }
+
+  // ---------------------------------------------------------------- infantry and war dogs
+  const CR = {
+    m_infantry: { suit: '#4c565a', helm: 'angular', gun: 'rifle', visor: 'cyan' },
+    m_engineer: { suit: '#8a7434', helm: 'hard', gun: 'torch', pack: 'tool' },
+    m_dog: { quad: true, fur: '#4a3b2c', vest: true },
+    m_rocketeer: { suit: '#414d5c', helm: 'full', gun: 'rotary', visor: 'orange', pack: 'jet' },
+    m_sniper: { suit: '#56553a', helm: 'hood', gun: 'sniper' },
+    m_spy: { suit: '#34343a', helm: 'cap', gun: 'pistol', coat: true },
+    m_hero: { suit: '#39444f', helm: 'beret', gun: 'twin', plates: true, pack: 'satchel', s: 1.22, visor: 'cyan' },
+    e_infantry: { suit: '#57503a', helm: 'stahl', gun: 'rifle', coat: true, visor: 'warm' },
+    e_engineer: { suit: '#6d4a32', helm: 'weld', gun: 'wrench', pack: 'tool' },
+    e_dog: { quad: true, fur: '#2b2522', s: 1.15 },
+    e_flak: { suit: '#5c4a3c', helm: 'stahl', gun: 'flak', pack: 'drum', s: 1.08 },
+    e_shock: { suit: '#4d4b48', helm: 'diver', gun: 'arc', pack: 'coils', plates: true, s: 1.14 },
+    e_bomber: { suit: '#5a5236', helm: 'stahl', gun: 'tube', pack: 'satchel', visor: 'orange' },
+    e_mind: { suit: '#3a2228', helm: 'psi', coat: true, s: 1.08 },
+    e_hero: { suit: '#4a332c', helm: 'officer', gun: 'twin', coat: true, s: 1.3 },
+  };
+  const darker = (hex, k) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
+  function soldierModel(api, d) {
+    const S = api.body, k = d.s || 1;
+    const suit = mat(d.suit, 0.92, 0, 0, 0, 3), dk = mat(darker(d.suit, 0.62), 0.92, 0, 0, 0, 3), web = mat(darker(d.suit, 0.42), 0.9, 0.05, 0, 0, 3);
+    const V = (a) => a.map((v) => v * k);
+    const B = (x, y, z, sx, sy, sz, m, o) => S.box(x * k, y * k, z * k, sx * k, sy * k, sz * k, m, o);
+    const rod = (a, b, r, m, o) => S.rod(V(a), V(b), r * k, m, o);
+    const ball = (x, y, z, r, m, o) => S.ball(x * k, y * k, z * k, r * k, m, Object.assign({ seg: 10, rows: 7 }, o));
+    const cyl = (x, y, z, r, h, m, o) => S.cyl(x * k, y * k, z * k, r * k, h * k, m, Object.assign({ seg: 10 }, o));
+    const wide = d.plates ? 1.18 : 1;
+    for (const s of [-1, 1]) {
+      const an = [s < 0 ? 1 : 2, 0, 0.37 * k], z = s * 0.052 * wide;
+      rod([0, 0.38, z], [0.022, 0.21, z * 1.08], 0.04 * wide, suit, { r2: 0.03 * k, anim: an, seg: 7 });
+      rod([0.022, 0.21, z * 1.08], [-0.005, 0.06, z * 1.15], 0.03 * wide, suit, { r2: 0.024 * k, anim: an, seg: 7 });
+      B(0.02, 0, z * 1.15, 0.11, 0.06, 0.056, M.boot, { anim: an });
+      B(0.045, 0.185, z * 1.08, 0.022, 0.05, 0.05, web, { anim: an });
+      B(0.0, 0.27, z + s * 0.035 * wide, 0.05, 0.07, 0.022, web, { anim: an });
+    }
+    B(0, 0.355, 0, 0.1, 0.055, 0.155 * wide, web);
+    S.prism([[-0.05 * k, -0.07 * k * wide], [0.052 * k, -0.07 * k * wide], [0.052 * k, 0.07 * k * wide], [-0.05 * k, 0.07 * k * wide]], 0.4 * k, 0.2 * k, suit, { tx: 1.1, tz: 1.42 });
+    B(0.052, 0.45, 0, 0.038, 0.12, 0.15 * wide, d.plates ? M.gun : dk, { b: 0.012 * k });
+    B(-0.055, 0.45, 0, 0.03, 0.13, 0.15 * wide, d.plates ? M.gun : dk);
+    for (const z of [-0.045, 0, 0.045]) B(0.074, 0.425, z, 0.022, 0.055, 0.036, web);
+    if (d.coat) S.prism([[-0.075 * k, -0.095 * k], [0.05 * k, -0.095 * k], [0.05 * k, 0.095 * k], [-0.075 * k, 0.095 * k]], 0.2 * k, 0.22 * k, dk, { tx: 0.8, tz: 0.88 });
+    for (const s of [-1, 1]) { ball(0, 0.575, s * 0.105 * wide, 0.038 * wide, suit); B(0.002, 0.585, s * 0.118 * wide, 0.055, 0.035, 0.038, M.team, { b: 0.012 * k }); }
+    rod([0, 0.59, 0], [0.006, 0.645, 0], 0.028, M.skin);
+    const h = d.helm, visor = d.visor && M[d.visor], full = h === 'full' || h === 'diver';
+    ball(0.008, 0.675, 0, 0.048, full ? dk : M.skin, { sy: 1.1 });
+    const helmet = (m, r) => { ball(0, 0.692, 0, r || 0.064, m, { half: true, sy: 0.95 }); cyl(0, 0.678, 0, (r || 0.064) * 1.04, 0.018, m); cyl(0, 0.694, 0, (r || 0.064) * 1.07, 0.012, M.teamD); };
+    if (h === 'angular') { helmet(M.helm); B(0.055, 0.69, 0, 0.022, 0.018, 0.07, M.gun); B(0.05, 0.72, 0.0, 0.03, 0.02, 0.025, M.gun); }
+    if (h === 'stahl') { helmet(M.olive, 0.068); B(0.042, 0.625, 0, 0.035, 0.05, 0.05, M.black); cyl(0.065, 0.64, 0, 0.018, 0.02, M.gun, { axis: 'x' }); }
+    if (h === 'hard') { helmet(M.yellow); B(0.062, 0.7, 0, 0.018, 0.022, 0.03, M.warm); }
+    if (h === 'full') { ball(0, 0.685, 0, 0.068, M.helm); B(0, 0.735, 0, 0.09, 0.02, 0.025, M.teamD); }
+    if (h === 'hood') { ball(-0.008, 0.69, 0, 0.068, M.olive, { sy: 1.05 }); for (let i = 0; i < 40; i++) ball(-0.08 + hash(i, 1) * 0.11, 0.4 + hash(i, 2) * 0.33, (hash(i, 3) - 0.5) * 0.24, 0.017, i & 1 ? M.leaf2 : M.olive, { seg: 5, rows: 3 }); }
+    if (h === 'cap') { cyl(0, 0.705, 0, 0.052, 0.03, M.black); B(0.058, 0.706, 0, 0.045, 0.01, 0.06, M.black); cyl(0, 0.707, 0, 0.054, 0.01, M.teamD); }
+    if (h === 'beret') { ball(-0.008, 0.718, 0.006, 0.062, M.teamD, { sy: 0.42 }); B(0.045, 0.705, -0.03, 0.014, 0.018, 0.018, M.brass); }
+    if (h === 'weld') { helmet(M.ironD); B(0.052, 0.63, 0, 0.022, 0.085, 0.085, M.ironD); B(0.066, 0.68, 0, 0.006, 0.018, 0.05, M.orange); }
+    if (h === 'diver') { ball(0, 0.68, 0, 0.078, M.copper); cyl(0.068, 0.68, 0, 0.03, 0.022, M.cyan, { axis: 'x' }); ball(0, 0.76, 0, 0.016, M.teamG); }
+    if (h === 'psi') { ball(-0.012, 0.69, 0, 0.068, M.black, { sy: 1.1 }); for (const s of [-1, 1]) { rod([-0.02, 0.72, s * 0.035], [-0.05, 0.83, s * 0.09], 0.006, M.metal); ball(-0.05, 0.83, s * 0.09, 0.014, M.redG); ball(0.05, 0.68, s * 0.02, 0.008, M.redG); } }
+    if (h === 'officer') { cyl(0, 0.71, 0, 0.052, 0.038, M.ironD, { r2: 0.072 * k }); B(0.058, 0.712, 0, 0.045, 0.01, 0.07, M.black); cyl(0, 0.716, 0, 0.058, 0.012, M.team); B(0.066, 0.728, 0, 0.008, 0.016, 0.022, M.brass); }
+    if (visor && h !== 'hood') B(0.05, 0.672, 0, 0.012, 0.014, 0.066, visor, { b: 0 });
+    if (!d.pack) { B(-0.095, 0.44, 0, 0.055, 0.14, 0.12, dk, { b: 0.018 * k }); B(-0.095, 0.585, 0, 0.05, 0.035, 0.125, web); }
+    if (d.pack === 'jet') for (const s of [-1, 1]) { cyl(-0.1, 0.4, s * 0.055, 0.034, 0.22, M.steelD); S.cone(-0.1 * k, 0.62 * k, s * 0.055 * k, 0.034 * k, 0.05 * k, M.gun); cyl(-0.1, 0.355, s * 0.055, 0.028, 0.045, M.orange, { r2: 0.019 * k }); B(-0.11, 0.52, s * 0.17, 0.07, 0.014, 0.16, M.steel); B(-0.11, 0.535, s * 0.23, 0.06, 0.008, 0.035, M.team); }
+    if (d.pack === 'tool') { B(-0.095, 0.42, 0, 0.07, 0.14, 0.13, M.red); B(-0.095, 0.49, 0, 0.074, 0.02, 0.134, M.yellow); }
+    if (d.pack === 'satchel') { B(-0.09, 0.4, 0, 0.065, 0.14, 0.14, M.olive); ball(-0.126, 0.47, 0, 0.012, M.redG); }
+    if (d.pack === 'drum') { cyl(-0.11, 0.49, 0, 0.07, 0.075, M.ironD, { axis: 'x' }); cyl(-0.155, 0.49, 0, 0.03, 0.022, M.team, { axis: 'x' }); }
+    if (d.pack === 'coils') { B(-0.095, 0.42, 0, 0.065, 0.17, 0.15, M.ironD); for (const s of [-1, 1]) { rod([-0.1, 0.55, s * 0.055], [-0.1, 0.78, s * 0.055], 0.009, M.copper); for (let i = 0; i < 3; i++) S.torus(-0.1 * k, (0.62 + i * 0.045) * k, s * 0.055 * k, 0.024 * k, 0.007 * k, M.copper, { rx: Math.PI / 2, seg: 5, n: 10 }); ball(-0.1, 0.8, s * 0.055, 0.018, M.cyan); } }
+    if (d.pack === 'gas') { for (const s of [-1, 1]) { cyl(-0.12, 0.34, s * 0.06, 0.05, 0.27, M.olive); ball(-0.12, 0.61, s * 0.06, 0.05, M.olive, { half: true }); cyl(-0.12, 0.52, s * 0.06, 0.053, 0.022, M.yellow); } rod([-0.12, 0.34, 0.07], [0.12, 0.45, 0.07], 0.012, M.rubber); }
+    const g = d.gun, gz = 0.05, gy = 0.49;
+    for (const s of [-1, 1]) {
+      const hand = g === 'twin' ? [0.14, gy, s * 0.11] : g ? [s > 0 ? 0.07 : 0.17, gy - 0.015, s > 0 ? gz + 0.015 : gz - 0.015] : [0.015, 0.35, s * 0.14];
+      const elbow = [s > 0 && g ? -0.025 : 0.04, 0.465, s * 0.135 * wide];
+      if (!g) elbow[0] = 0.0;
+      rod([0, 0.57, s * 0.108 * wide], elbow, 0.027 * wide, suit, { seg: 7 }); rod(elbow, hand, 0.022, dk, { seg: 7 }); ball(hand[0], hand[1], hand[2], 0.02, M.black, { seg: 6, rows: 4 });
+    }
+    if (g === 'rifle') { B(0.12, gy, gz, 0.19, 0.042, 0.026, M.gun); B(0.0, gy - 0.018, gz, 0.08, 0.052, 0.022, M.gun); rod([0.2, gy + 0.026, gz], [0.34, gy + 0.026, gz], 0.008, M.black); B(0.125, gy - 0.062, gz, 0.032, 0.068, 0.018, M.black, { rz: 0.2 }); B(0.11, gy + 0.042, gz, 0.07, 0.02, 0.018, M.black); }
+    if (g === 'sniper') { rod([-0.03, gy + 0.022, gz], [0.46, gy + 0.022, gz], 0.009, M.gun); B(0.08, gy, gz, 0.18, 0.04, 0.025, M.olive); cyl(0.11, gy + 0.06, gz, 0.015, 0.11, M.black, { axis: 'x' }); ball(0.168, gy + 0.06, gz, 0.012, M.redG); }
+    if (g === 'pistol') { B(0.19, gy, gz, 0.085, 0.03, 0.022, M.gun); rod([0.23, gy + 0.015, gz], [0.29, gy + 0.015, gz], 0.012, M.black); }
+    if (g === 'twin') for (const s of [-1, 1]) { B(0.19, gy, s * 0.11, 0.1, 0.038, 0.026, M.metal); B(0.155, gy - 0.038, s * 0.11, 0.028, 0.045, 0.022, M.black); }
+    if (g === 'rotary') { cyl(0.13, gy, gz, 0.036, 0.15, M.steelD, { axis: 'x' }); for (const a of [0, 2.1, 4.2]) rod([0.2, gy + Math.cos(a) * 0.016, gz + Math.sin(a) * 0.016], [0.33, gy + Math.cos(a) * 0.016, gz + Math.sin(a) * 0.016], 0.006, M.metal); }
+    if (g === 'flak') { B(0.09, gy, gz, 0.17, 0.075, 0.065, M.ironD); for (const s of [-1, 1]) rod([0.17, gy + 0.04, gz + s * 0.018], [0.37, gy + 0.07, gz + s * 0.018], 0.012, M.gun); }
+    if (g === 'tube') { rod([-0.17, 0.62, 0.09], [0.24, 0.63, 0.09], 0.034, M.olive, { seg: 10 }); rod([0.24, 0.63, 0.09], [0.27, 0.63, 0.09], 0.046, M.black, { seg: 10 }); ball(0.29, 0.63, 0.09, 0.028, M.ironD); }
+    if (g === 'arc') { B(0.1, gy, gz, 0.14, 0.05, 0.044, M.ironD); for (const s of [-1, 1]) rod([0.16, gy + 0.03, gz + s * 0.018], [0.26, gy + 0.03, gz + s * 0.026], 0.007, M.copper); ball(0.26, gy + 0.03, gz, 0.019, M.cyan); }
+    if (g === 'torch') { B(0.13, gy, gz, 0.12, 0.036, 0.036, M.red); ball(0.22, gy + 0.008, gz, 0.015, M.cyan); }
+    if (g === 'wrench') { rod([0.04, gy, gz], [0.24, gy + 0.06, gz], 0.013, M.metal); S.torus(0.265 * k, (gy + 0.067) * k, gz * k, 0.026 * k, 0.009 * k, M.metal, { rx: Math.PI / 2, arc: 4.9, seg: 5, n: 10 }); }
+    if (g === 'sprayer') { rod([-0.02, gy - 0.02, gz], [0.36, gy, gz], 0.022, M.ironD, { seg: 8 }); cyl(0.38, gy, gz, 0.036, 0.055, M.gun, { axis: 'x' }); ball(0.41, gy, gz, 0.018, M.green); B(0.12, gy - 0.075, gz, 0.04, 0.07, 0.035, M.olive); }
+    api.muzzle = [0.34 * k, (gy + 0.02) * k];
+    if (d.extra) d.extra({ S, B, rod, ball, cyl, k, suit, dk, web, gy, gz, V, api });
+  }
+  function dogModel(api, d) {
+    const S = api.body, k = d.s || 1, fur = mat(d.fur, 0.95, 0), dk = mat(darker(d.fur, 0.55), 0.95, 0);
+    const o = { seg: 10, rows: 7 }, sc = (e) => Object.assign({}, o, e);
+    for (const a of [-1, 1]) for (const b of [-1, 1]) {
+      const an = [a * b > 0 ? 1 : 2, a * 0.15 * k, 0.24 * k];
+      S.rod([a * 0.15 * k, 0.26 * k, b * 0.07 * k], [(a * 0.16 + 0.02) * k, 0.02, b * 0.085 * k], 0.028 * k, dk, { anim: an });
+      S.box((a * 0.16 + 0.035) * k, 0, b * 0.085 * k, 0.08 * k, 0.04 * k, 0.055 * k, M.black, { anim: an });
+    }
+    S.ball(0.09 * k, 0.3 * k, 0, 0.12 * k, fur, sc({ sx: 1.2 })); S.ball(-0.11 * k, 0.29 * k, 0, 0.1 * k, fur, sc({ sx: 1.2 })); S.rod([-0.1 * k, 0.29 * k, 0], [0.09 * k, 0.3 * k, 0], 0.095 * k, fur, { seg: 10 });
+    S.rod([0.15 * k, 0.34 * k, 0], [0.26 * k, 0.45 * k, 0], 0.06 * k, fur, { seg: 8 });
+    S.ball(0.28 * k, 0.47 * k, 0, 0.075 * k, fur, o); S.box(0.36 * k, 0.42 * k, 0, 0.11 * k, 0.055 * k, 0.065 * k, dk);
+    S.ball(0.42 * k, 0.46 * k, 0, 0.018 * k, M.black, o);
+    for (const s of [-1, 1]) { S.cone(0.25 * k, 0.51 * k, s * 0.045 * k, 0.03 * k, 0.1 * k, dk); S.ball(0.335 * k, 0.49 * k, s * 0.035 * k, 0.012 * k, M.orange, o); S.box(0.385 * k, 0.405 * k, s * 0.022 * k, 0.035 * k, 0.02 * k, 0.008 * k, M.white, { b: 0 }); }
+    S.torus(0.21 * k, 0.4 * k, 0, 0.068 * k, 0.018 * k, M.team, { rz: 0.8, ry: Math.PI / 2 });
+    S.rod([-0.2 * k, 0.33 * k, 0], [-0.36 * k, 0.44 * k, 0], 0.022 * k, dk, { r2: 0.008 * k });
+    if (d.vest) { S.box(0, 0.31 * k, 0, 0.2 * k, 0.11 * k, 0.21 * k, M.steelD); S.box(0, 0.42 * k, 0, 0.1 * k, 0.012 * k, 0.215 * k, M.team); S.box(-0.05 * k, 0.43 * k, 0, 0.05 * k, 0.04 * k, 0.06 * k, M.cyan); }
+    else { S.box(0.02 * k, 0.33 * k, 0, 0.08 * k, 0.09 * k, 0.215 * k, M.team); for (let i = 0; i < 5; i++) S.cone((0.14 - i * 0.06) * k, 0.39 * k, 0, 0.018 * k, 0.07 * k, M.metal); }
+    api.muzzle = [0.4, 0.45];
+  }
+
+  // ---------------------------------------------------------------- vehicle parts
+  function track(S, z, len, h, w, x) {
+    x = x || 0;
+    const q = [[x - len / 2, z - w / 2], [x + len / 2, z - w / 2], [x + len / 2, z + w / 2], [x - len / 2, z + w / 2]];
+    S.prism(q, 0, h * 0.5, M.rubber);
+    S.prism(q, h * 0.5, h * 0.5, M.rubber, { tx: 0.86, tz: 1 });
+    const n = Math.max(3, Math.round(len / (h * 1.05)));
+    const out = z > 0 ? 1 : -1;
+    for (let i = 0; i < n; i++) {
+      const wx = x - len / 2 + h * 0.55 + (len - h * 1.1) * i / (n - 1);
+      S.cyl(wx, h * 0.45, z + out * w * 0.46, h * 0.36, w * 0.14, M.gun, { axis: 'z', seg: 10, anim: [4, wx, h * 0.45] });
+      S.box(wx, h * 0.45 - 0.012, z + out * w * 0.54, h * 0.48, 0.024, 0.012, M.metal, { b: 0, anim: [4, wx, h * 0.45] });
+    }
+    const sp = 0.085;
+    for (let tx = x - len / 2 + h * 0.3; tx < x + len / 2 - h * 0.3 - sp * 0.5; tx += sp) S.box(tx, h - 0.008, z, sp * 0.55, 0.022, w * 1.06, M.ironD, { b: 0, anim: [3, sp, 0] });
+  }
+  const tracks = (S, len, gap, h, w) => { track(S, -gap, len, h, w); track(S, gap, len, h, w); };
+  function wheels(S, xs, gap, r, w) {
+    for (const x of xs) for (const s of [-1, 1]) {
+      const an = [4, x, r];
+      S.cyl(x, r, s * gap, r, w, M.rubber, { axis: 'z', seg: 16, anim: an });
+      S.cyl(x, r, s * (gap + w * 0.5), r * 0.55, 0.025, M.metal, { axis: 'z', seg: 8, anim: an });
+      S.box(x, r - 0.012, s * (gap + w * 0.55), r * 0.9, 0.024, 0.02, M.gun, { b: 0, anim: an });
+      S.box(x, r * 2 + 0.01, s * gap, r * 2.2, 0.035, w * 1.2, M.ironD);
+    }
+  }
+  function gun(S, x, y, z, len, r, m) {
+    S.cyl(x + len * 0.5, y, z, r, len, m || M.gun, { axis: 'x', seg: 10 });
+    S.cyl(x + len * 0.28, y, z, r * 1.4, len * 0.22, M.ironD, { axis: 'x', seg: 10 });
+    S.cyl(x + len - r * 1.6, y, z, r * 1.55, r * 3.2, M.gun, { axis: 'x', seg: 8 });
+    S.cyl(x + len + 0.001, y, z, r * 0.75, 0.012, M.black, { axis: 'x', seg: 8 });
+  }
+  const antenna = (S, x, y, z, h) => { S.rod([x, y, z], [x - h * 0.18, y + h, z], 0.006, M.black); S.ball(x - h * 0.18, y + h, z, 0.014, M.redG, { seg: 6, rows: 4 }); };
+  const hatch = (S, x, y, z, r) => { S.cyl(x, y, z, r, 0.035, M.gun, { seg: 12 }); S.box(x, y + 0.03, z, r * 1.2, 0.018, 0.025, M.metal); };
+  const rivets = (S, x0, x1, y, z, step) => { for (let x = x0; x <= x1 + 1e-6; x += step || 0.09) S.ball(x, y, z, 0.012, M.brass, { seg: 5, rows: 3 }); };
+  const lights = (S, x, y, z) => { for (const s of [-1, 1]) S.box(x, y, s * z, 0.02, 0.035, 0.06, M.warm, { b: 0 }); };
+  const pipes = (S, x, y, z, h) => { for (const s of [-1, 1]) { S.cyl(x, y, s * z, 0.032, h, M.ironD, { seg: 8 }); S.cyl(x, y + h, s * z, 0.04, 0.035, M.black, { seg: 8 }); } };
+  const stowage = (S, x, y, z, seed) => { for (let i = 0; i < 4; i++) S.box(x + (hash(i, seed) - 0.5) * 0.14, y, z + (i - 1.5) * 0.075, 0.07 + hash(i, seed, 2) * 0.05, 0.05 + hash(i, seed, 3) * 0.04, 0.065, i & 1 ? M.olive : M.tan); };
+  const hullShape = (len, wid, x) => { x = x || 0; return [[x + len / 2, 0], [x + len * 0.24, wid / 2], [x - len * 0.42, wid * 0.46], [x - len / 2, wid * 0.24], [x - len / 2, -wid * 0.24], [x - len * 0.42, -wid * 0.46], [x + len * 0.24, -wid / 2]]; };
+  function hull(S, len, wid, h, m) {
+    S.prism(hullShape(len * 0.9, wid * 0.72, -len * 0.02), -0.06, h * 0.5, M.rust, { tx: 1.1, tz: 1.3 });
+    S.prism(hullShape(len, wid), h * 0.5 - 0.06, h * 0.6, m, { tx: 1.02 });
+    S.prism(hullShape(len * 0.9, wid * 0.84), h * 1.1 - 0.06, 0.03, M.steelD);
+    for (const s of [-1, 1]) {
+      S.box(-len * 0.1, h * 0.85 - 0.06, s * wid * 0.488, len * 0.56, 0.035, 0.012, M.team, { b: 0 });
+      for (let x = -len * 0.38; x < len * 0.2; x += len * 0.075) S.rod([x, h * 1.1 - 0.04, s * wid * 0.41], [x, h * 1.1 + 0.07, s * wid * 0.41], 0.006, M.metal);
+      S.rod([-len * 0.38, h * 1.1 + 0.07, s * wid * 0.41], [len * 0.18, h * 1.1 + 0.07, s * wid * 0.41], 0.005, M.metal);
+    }
+  }
+  const wing = (S, pts, y, h, m) => S.prism(pts, y, h, m, { tx: 0.97 });
+
+  // ---------------------------------------------------------------- vehicles, ships, aircraft
+  const UNIT = {
+    m_tank(a) {
+      const S = a.body; tracks(S, 0.94, 0.26, 0.17, 0.17);
+      S.prism([[-0.44, -0.24], [0.26, -0.24], [0.52, -0.12], [0.52, 0.12], [0.26, 0.24], [-0.44, 0.24]], 0.12, 0.13, M.steel, { tx: 0.9 });
+      for (const s of [-1, 1]) { S.box(-0.03, 0.18, s * 0.31, 0.84, 0.055, 0.1, M.steelD); S.box(-0.06, 0.2, s * 0.366, 0.5, 0.04, 0.012, M.team, { b: 0 }); for (let i = 0; i < 4; i++) S.box(-0.3 + i * 0.18, 0.12, s * 0.362, 0.16, 0.09, 0.02, M.steelD); }
+      for (let i = 0; i < 4; i++) S.box(-0.38 + i * 0.045, 0.25, 0, 0.022, 0.016, 0.3, M.black, { b: 0 });
+      lights(S, 0.5, 0.19, 0.11);
+      const T = a.part('turret', [-0.04, 0.25, 0]);
+      T.prism([[-0.27, -0.19], [0.08, -0.2], [0.27, -0.07], [0.27, 0.07], [0.08, 0.2], [-0.27, 0.19]], 0, 0.14, M.steelL, { tx: 0.78, tz: 0.8 });
+      T.box(-0.2, 0.13, 0, 0.12, 0.035, 0.28, M.team); T.box(0.27, 0.04, 0, 0.08, 0.08, 0.14, M.steelD);
+      gun(T, 0.27, 0.08, 0, 0.45, 0.028); hatch(T, -0.04, 0.13, 0.08, 0.06); T.box(0.06, 0.14, -0.09, 0.08, 0.05, 0.06, M.gun); T.box(0.101, 0.155, -0.09, 0.008, 0.025, 0.035, M.cyan, { b: 0 });
+      antenna(T, -0.22, 0.12, -0.13, 0.34);
+      a.muzzle = [0.7, 0.33];
+    },
+    e_tank(a) {
+      const S = a.body; tracks(S, 1.02, 0.29, 0.19, 0.2);
+      S.prism([[-0.47, -0.21], [0.4, -0.21], [0.5, -0.1], [0.5, 0.1], [0.4, 0.21], [-0.47, 0.21]], 0.12, 0.16, M.iron, { tx: 0.92 });
+      for (const s of [-1, 1]) { S.box(-0.01, 0.2, s * 0.35, 0.98, 0.06, 0.12, M.ironD); rivets(S, -0.42, 0.4, 0.265, s * 0.39); S.box(0.1, 0.262, s * 0.33, 0.24, 0.05, 0.09, M.rust); }
+      S.box(-0.38, 0.27, 0, 0.18, 0.08, 0.32, M.rust); pipes(S, -0.46, 0.24, 0.12, 0.15); lights(S, 0.49, 0.22, 0.09); stowage(S, -0.3, 0.35, 0, 3);
+      const T = a.part('turret', [0.02, 0.28, 0]);
+      T.prism([[-0.28, -0.22], [0.14, -0.23], [0.26, -0.11], [0.26, 0.11], [0.14, 0.23], [-0.28, 0.22]], 0, 0.17, M.ironL, { tx: 0.82 });
+      T.box(-0.16, 0.162, 0, 0.09, 0.02, 0.38, M.team); T.box(0.27, 0.035, 0, 0.11, 0.11, 0.22, M.ironD);
+      gun(T, 0.3, 0.09, 0, 0.48, 0.046, M.ironD); hatch(T, -0.06, 0.165, -0.08, 0.08); gun(T, -0.02, 0.23, 0.11, 0.22, 0.012);
+      rivets(T, -0.22, 0.12, 0.17, 0.17); rivets(T, -0.22, 0.12, 0.17, -0.17); antenna(T, -0.24, 0.15, 0.15, 0.3);
+      a.muzzle = [0.82, 0.37];
+    },
+    e_apoc(a) {
+      const S = a.body;
+      for (const s of [-1, 1]) { track(S, s * 0.42, 0.52, 0.22, 0.21, 0.36); track(S, s * 0.42, 0.52, 0.22, 0.21, -0.36); S.box(0, 0.23, s * 0.42, 1.3, 0.09, 0.25, M.ironD, { b: 0.04 }); rivets(S, -0.55, 0.55, 0.325, s * 0.5); S.box(0, 0.25, s * 0.548, 0.6, 0.05, 0.012, M.team, { b: 0 }); }
+      S.prism([[-0.6, -0.3], [0.45, -0.3], [0.68, -0.14], [0.68, 0.14], [0.45, 0.3], [-0.6, 0.3]], 0.16, 0.2, M.iron, { tx: 0.92 });
+      S.prism([[0.4, -0.28], [0.72, -0.12], [0.72, 0.12], [0.4, 0.28]], 0.1, 0.16, M.rust, { tx: 0.85 });
+      S.box(-0.52, 0.35, 0, 0.2, 0.12, 0.44, M.ironD); pipes(S, -0.63, 0.3, 0.17, 0.26); stowage(S, -0.34, 0.46, 0, 9); lights(S, 0.71, 0.21, 0.1);
+      const T = a.part('turret', [-0.02, 0.36, 0]);
+      T.prism([[-0.38, -0.27], [0.12, -0.3], [0.33, -0.15], [0.33, 0.15], [0.12, 0.3], [-0.38, 0.27]], 0, 0.24, M.ironL, { tx: 0.8 });
+      T.box(-0.2, 0.232, 0, 0.12, 0.022, 0.46, M.team); T.box(0.34, 0.06, 0, 0.12, 0.13, 0.36, M.ironD);
+      for (const s of [-1, 1]) { gun(T, 0.36, 0.125, s * 0.105, 0.56, 0.048, M.ironD); T.box(-0.14, 0.1, s * 0.34, 0.3, 0.17, 0.14, M.ironD); for (let i = 0; i < 3; i++) T.cyl(0.015, 0.19, s * (0.3 + i * 0.038), 0.017, 0.012, M.red, { axis: 'x' }); }
+      hatch(T, -0.08, 0.235, 0.1, 0.09); hatch(T, -0.08, 0.235, -0.11, 0.065); antenna(T, -0.34, 0.2, -0.2, 0.42); antenna(T, -0.34, 0.2, 0.2, 0.3);
+      a.muzzle = [0.98, 0.49];
+    },
+    m_ifv(a) {
+      const S = a.body; wheels(S, [-0.27, 0.27], 0.27, 0.13, 0.11);
+      S.prism([[-0.44, -0.2], [0.2, -0.22], [0.48, -0.12], [0.48, 0.12], [0.2, 0.22], [-0.44, 0.2]], 0.13, 0.17, M.steel, { tx: 0.82 });
+      S.box(0.2, 0.28, 0, 0.16, 0.05, 0.28, M.glass, { rz: -0.42 });
+      for (const s of [-1, 1]) S.box(-0.06, 0.21, s * 0.213, 0.55, 0.06, 0.014, M.team, { b: 0 });
+      S.box(-0.42, 0.29, 0, 0.1, 0.07, 0.3, M.steelD); lights(S, 0.47, 0.2, 0.1);
+      const T = a.part('turret', [-0.1, 0.3, 0]);
+      T.cyl(0, 0, 0, 0.13, 0.05, M.gun); T.box(-0.01, 0.04, 0, 0.22, 0.11, 0.24, M.steelL); T.box(-0.1, 0.145, 0, 0.04, 0.02, 0.25, M.team);
+      for (const s of [-1, 1]) gun(T, 0.09, 0.095, s * 0.055, 0.28, 0.018, M.metal);
+      T.box(0.02, 0.15, 0.08, 0.07, 0.05, 0.06, M.gun); T.box(0.06, 0.165, 0.08, 0.008, 0.025, 0.035, M.cyan, { b: 0 }); antenna(T, -0.1, 0.14, -0.09, 0.26);
+      a.muzzle = [0.3, 0.4];
+    },
+    m_mortar(a) {
+      const S = a.body; tracks(S, 0.9, 0.26, 0.16, 0.16);
+      S.box(0, 0.12, 0, 0.86, 0.14, 0.4, M.steel);
+      S.prism([[0.16, -0.19], [0.4, -0.19], [0.46, -0.1], [0.46, 0.1], [0.4, 0.19], [0.16, 0.19]], 0.26, 0.15, M.steelL, { tx: 0.75 });
+      S.box(0.41, 0.31, 0, 0.03, 0.05, 0.22, M.glass); S.box(-0.2, 0.26, 0, 0.42, 0.07, 0.42, M.steelD);
+      for (const s of [-1, 1]) {
+        S.rod([-0.34, 0.33, s * 0.1], [0.02, 0.72, s * 0.1], 0.062, M.metal, { seg: 12 });
+        S.rod([-0.2, 0.48, s * 0.1], [-0.14, 0.545, s * 0.1], 0.078, M.team, { seg: 12 });
+        S.rod([0.0, 0.7, s * 0.1], [0.04, 0.743, s * 0.1], 0.075, M.gun, { seg: 12 });
+        S.rod([-0.08, 0.32, s * 0.18], [-0.1, 0.55, s * 0.13], 0.02, M.gun);
+        for (let i = 0; i < 3; i++) S.cyl(-0.38 + i * 0.07, 0.33, s * 0.18, 0.022, 0.09, M.brass);
+      }
+      lights(S, 0.45, 0.2, 0.12); antenna(S, 0.18, 0.4, -0.15, 0.3);
+      a.muzzle = [0.05, 0.75];
+    },
+    m_mirage(a) {
+      const S = a.body; tracks(S, 0.88, 0.26, 0.14, 0.16);
+      S.prism([[-0.48, -0.16], [-0.25, -0.33], [0.22, -0.33], [0.55, -0.07], [0.55, 0.07], [0.22, 0.33], [-0.25, 0.33], [-0.48, 0.16]], 0.11, 0.12, M.steelD, { tx: 0.85 });
+      S.prism([[-0.34, -0.2], [0.1, -0.22], [0.38, 0], [0.1, 0.22], [-0.34, 0.2]], 0.23, 0.09, M.steel, { tx: 0.72 });
+      for (const s of [-1, 1]) S.box(-0.1, 0.19, s * 0.29, 0.42, 0.04, 0.02, M.team, { b: 0 });
+      S.box(-0.24, 0.3, 0, 0.16, 0.06, 0.2, M.gun); S.box(-0.05, 0.32, 0, 0.2, 0.012, 0.03, M.violet, { b: 0 });
+      S.box(0.28, 0.27, 0, 0.3, 0.08, 0.09, M.gun); for (let i = 0; i < 3; i++) S.torus(0.44 + i * 0.07, 0.31, 0, 0.038, 0.012, i === 2 ? M.violet : M.steelL, { ry: Math.PI / 2 });
+      gun(S, 0.4, 0.31, 0, 0.26, 0.02);
+      a.muzzle = [0.68, 0.31];
+    },
+    m_prismtank(a) {
+      const S = a.body; tracks(S, 0.88, 0.26, 0.15, 0.16);
+      S.prism([[-0.45, -0.24], [0.26, -0.24], [0.48, -0.1], [0.48, 0.1], [0.26, 0.24], [-0.45, 0.24]], 0.11, 0.14, M.steel, { tx: 0.88 });
+      for (const s of [-1, 1]) { S.box(-0.24, 0.25, s * 0.16, 0.3, 0.08, 0.1, M.steelD); S.box(-0.24, 0.33, s * 0.16, 0.22, 0.015, 0.05, M.cyan, { b: 0 }); S.box(0, 0.18, s * 0.245, 0.5, 0.05, 0.012, M.team, { b: 0 }); }
+      lights(S, 0.47, 0.19, 0.09);
+      const T = a.part('turret', [-0.04, 0.25, 0]);
+      T.cyl(0, 0, 0, 0.19, 0.09, M.steelL, { seg: 8 }); T.cyl(0, 0.09, 0, 0.13, 0.05, M.team, { seg: 8 });
+      for (const s of [-1, 1]) T.rod([-0.04, 0.1, s * 0.13], [0.14, 0.33, s * 0.08], 0.028, M.steelD);
+      T.ico(0.15, 0.34, 0, 0.11, M.cyan, { sy: 1.15 }); T.torus(0.15, 0.34, 0, 0.13, 0.018, M.steelL, { ry: Math.PI / 2 });
+      a.muzzle = [0.28, 0.59];
+    },
+    m_harvester(a) {
+      const S = a.body; tracks(S, 1.02, 0.31, 0.2, 0.18);
+      S.box(-0.14, 0.14, 0, 0.68, 0.11, 0.5, M.steelD);
+      for (const s of [-1, 1]) { S.box(-0.16, 0.24, s * 0.26, 0.62, 0.22, 0.045, M.steel); S.box(-0.16, 0.44, s * 0.265, 0.66, 0.04, 0.06, M.team); for (let i = 0; i < 4; i++) S.box(-0.4 + i * 0.16, 0.26, s * 0.287, 0.03, 0.18, 0.012, M.steelD, { b: 0 }); }
+      for (const x of [-0.46, 0.14]) S.box(x, 0.24, 0, 0.045, 0.2, 0.5, M.steel);
+      for (let i = 0; i < 12; i++) S.ico(-0.38 + hash(i, 4) * 0.46, 0.3 + hash(i, 5) * 0.08, (hash(i, 6) - 0.5) * 0.36, 0.075, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
+      S.prism([[0.2, -0.22], [0.42, -0.2], [0.5, -0.1], [0.5, 0.1], [0.42, 0.2], [0.2, 0.22]], 0.2, 0.3, M.steelL, { tx: 0.75 });
+      S.box(0.445, 0.36, 0, 0.03, 0.09, 0.26, M.glass, { rz: 0.28 }); S.box(0.3, 0.5, 0, 0.1, 0.035, 0.14, M.orange);
+      S.cyl(0.62, 0.11, 0, 0.11, 0.66, M.gun, { axis: 'z', anim: [4, 0.62, 0.11] });
+      for (let i = 0; i < 9; i++) for (let j = 0; j < 5; j++) { const an = j * TAU / 5 + i * 0.5; S.box(0.62 + Math.cos(an) * 0.11, 0.095 + Math.sin(an) * 0.11, -0.28 + i * 0.07, 0.035, 0.035, 0.028, M.metal, { b: 0, anim: [4, 0.62, 0.11] }); }
+      for (const s of [-1, 1]) S.rod([0.45, 0.22, s * 0.34], [0.62, 0.11, s * 0.34], 0.03, M.steelD);
+    },
+    e_harvester(a) {
+      const S = a.body; wheels(S, [-0.4, -0.06, 0.4], 0.31, 0.15, 0.13);
+      S.box(-0.12, 0.17, 0, 0.82, 0.1, 0.48, M.ironD);
+      for (const s of [-1, 1]) { S.box(-0.17, 0.27, s * 0.27, 0.68, 0.27, 0.06, M.rust); rivets(S, -0.46, 0.12, 0.52, s * 0.305); for (let i = 0; i < 3; i++) S.box(-0.42 + i * 0.25, 0.27, s * 0.305, 0.05, 0.27, 0.015, M.ironD, { b: 0 }); }
+      for (const x of [-0.51, 0.17]) S.box(x, 0.27, 0, 0.055, 0.25, 0.52, M.rust);
+      for (let i = 0; i < 12; i++) S.ico(-0.4 + hash(i, 7) * 0.48, 0.36 + hash(i, 8) * 0.1, (hash(i, 9) - 0.5) * 0.36, 0.08, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
+      S.box(0.38, 0.24, 0, 0.32, 0.3, 0.44, M.iron, { b: 0.06 }); S.box(0.545, 0.38, 0, 0.02, 0.09, 0.32, M.glass); S.box(0.38, 0.54, 0, 0.28, 0.035, 0.46, M.team);
+      S.box(0.58, 0.14, 0, 0.07, 0.14, 0.56, M.ironD); for (let i = -3; i <= 3; i++) S.cone(0.66, 0.2, i * 0.08, 0.025, 0.1, M.metal, { rz: -Math.PI / 2 });
+      pipes(S, 0.2, 0.4, 0.2, 0.3); lights(S, 0.62, 0.22, 0.19);
+      const T = a.part('turret', [0.34, 0.57, 0]); T.cyl(0, 0, 0, 0.1, 0.07, M.ironD); T.box(0, 0.05, 0, 0.14, 0.08, 0.13, M.iron); gun(T, 0.06, 0.09, 0, 0.26, 0.018);
+      a.muzzle = [0.34, 0.66];
+    },
+    m_mcv(a) {
+      const S = a.body; wheels(S, [-0.52, -0.2, 0.2, 0.52], 0.37, 0.16, 0.16);
+      S.box(0, 0.19, 0, 1.45, 0.17, 0.6, M.steelD);
+      S.box(-0.27, 0.36, 0, 0.82, 0.3, 0.66, M.steel, { b: 0.07 }); S.box(-0.4, 0.66, 0, 0.45, 0.18, 0.52, M.steelL);
+      for (let i = 0; i < 4; i++) S.box(-0.58 + i * 0.12, 0.84, 0, 0.06, 0.03, 0.46, M.steelD);
+      for (const s of [-1, 1]) { S.box(-0.27, 0.48, s * 0.336, 0.7, 0.07, 0.014, M.team, { b: 0 }); S.rod([-0.1, 0.66, s * 0.27], [0.18, 0.95, s * 0.14], 0.035, M.yellow); }
+      S.prism([[0.3, -0.33], [0.62, -0.31], [0.76, -0.2], [0.76, 0.2], [0.62, 0.31], [0.3, 0.33]], 0.34, 0.36, M.steelL, { tx: 0.78 });
+      S.box(0.67, 0.55, 0, 0.04, 0.1, 0.42, M.glass, { rz: 0.3 }); S.box(0.48, 0.7, 0, 0.16, 0.03, 0.5, M.team);
+      lights(S, 0.76, 0.4, 0.17); antenna(S, -0.1, 0.84, -0.22, 0.5);
+      const D = a.part('spin', [-0.02, 0.9, 0.18], { speed: 1.6 }); D.cyl(0, -0.1, 0, 0.02, 0.1, M.gun); D.ball(0, 0.05, 0, 0.14, M.steelL, { half: true, rz: 1.9, sy: 0.4 }); D.rod([0, 0.04, 0], [0.11, 0.08, 0], 0.008, M.black);
+    },
+    e_mcv(a) {
+      const S = a.body; tracks(S, 1.55, 0.42, 0.26, 0.27);
+      S.box(0, 0.17, 0, 1.5, 0.2, 0.62, M.ironD);
+      S.box(-0.3, 0.37, 0, 0.8, 0.34, 0.76, M.iron, { b: 0.06 }); S.box(-0.4, 0.71, 0, 0.5, 0.22, 0.56, M.rust);
+      for (const s of [-1, 1]) { rivets(S, -0.64, 0.06, 0.66, s * 0.385); S.box(-0.3, 0.46, s * 0.39, 0.66, 0.08, 0.014, M.team, { b: 0 }); }
+      pipes(S, -0.62, 0.9, 0.18, 0.32);
+      S.rod([-0.15, 0.93, 0], [0.34, 1.14, 0], 0.045, M.yellow); S.rod([0.34, 1.14, 0], [0.34, 0.82, 0], 0.008, M.black);
+      S.prism([[0.26, -0.37], [0.64, -0.35], [0.8, -0.2], [0.8, 0.2], [0.64, 0.35], [0.26, 0.37]], 0.37, 0.38, M.iron, { tx: 0.8 });
+      S.box(0.715, 0.59, 0, 0.03, 0.07, 0.42, M.warm, { rz: 0.25, b: 0 }); S.box(0.46, 0.75, 0, 0.24, 0.035, 0.56, M.team);
+      stowage(S, 0.02, 0.72, 0.1, 4); lights(S, 0.8, 0.44, 0.17);
+    },
+    e_flaktrak(a) {
+      const S = a.body; track(S, -0.26, 0.56, 0.17, 0.15, -0.18); track(S, 0.26, 0.56, 0.17, 0.15, -0.18); wheels(S, [0.34], 0.27, 0.12, 0.11);
+      S.box(-0.14, 0.13, 0, 0.62, 0.17, 0.44, M.iron, { b: 0.05 });
+      S.prism([[0.14, -0.2], [0.4, -0.2], [0.5, -0.11], [0.5, 0.11], [0.4, 0.2], [0.14, 0.2]], 0.17, 0.24, M.iron, { tx: 0.76 });
+      S.box(0.41, 0.3, 0, 0.03, 0.06, 0.24, M.glass, { rz: 0.3 });
+      for (const s of [-1, 1]) { S.box(-0.16, 0.3, s * 0.21, 0.56, 0.09, 0.035, M.ironD); S.box(-0.16, 0.22, s * 0.224, 0.4, 0.05, 0.01, M.team, { b: 0 }); }
+      lights(S, 0.49, 0.22, 0.09); pipes(S, 0.12, 0.3, 0.2, 0.18);
+      const T = a.part('turret', [-0.2, 0.31, 0]);
+      T.cyl(0, 0, 0, 0.13, 0.08, M.ironD); T.box(-0.04, 0.08, 0, 0.18, 0.13, 0.22, M.ironL); T.box(-0.12, 0.2, 0, 0.04, 0.025, 0.23, M.team);
+      for (const s of [-1, 1]) { T.rod([0.02, 0.14, s * 0.07], [0.34, 0.33, s * 0.07], 0.024, M.gun); T.rod([0.3, 0.306, s * 0.07], [0.37, 0.348, s * 0.07], 0.038, M.ironD); }
+      a.muzzle = [0.36, 0.66];
+    },
+    e_drone(a) {
+      const S = a.body;
+      for (const s of [-1, 1]) [-0.12, 0, 0.12].forEach((x, i) => {
+        const an = [(i + (s > 0 ? 1 : 0)) & 1 ? 1 : 2, x * 1.4, 0.14];
+        S.rod([x * 0.5, 0.16, s * 0.06], [x * 1.4, 0.26, s * 0.2], 0.022, M.black, { anim: an });
+        S.rod([x * 1.4, 0.26, s * 0.2], [x * 1.8, 0, s * 0.3], 0.016, M.metal, { anim: an });
+      });
+      S.ball(-0.08, 0.18, 0, 0.14, M.ironD, { sy: 0.75 }); S.ball(0.09, 0.17, 0, 0.09, M.iron); S.ball(-0.1, 0.28, 0, 0.045, M.team);
+      S.ball(0.18, 0.19, 0, 0.032, M.redG);
+      for (const s of [-1, 1]) { S.rod([0.14, 0.14, s * 0.07], [0.3, 0.12, s * 0.1], 0.022, M.gun); S.cone(0.34, 0.1, s * 0.06, 0.02, 0.12, M.metal, { rz: -Math.PI / 2, ry: s * 0.6 }); }
+    },
+    e_v3(a) {
+      const S = a.body; wheels(S, [-0.4, -0.08, 0.38], 0.25, 0.13, 0.12);
+      S.box(-0.03, 0.16, 0, 1.04, 0.11, 0.4, M.ironD);
+      S.box(0.4, 0.27, 0, 0.26, 0.25, 0.42, M.iron, { b: 0.07 }); S.box(0.535, 0.38, 0, 0.02, 0.07, 0.3, M.glass); S.box(0.36, 0.52, 0, 0.14, 0.025, 0.36, M.team);
+      for (const s of [-1, 1]) { S.rod([-0.45, 0.28, s * 0.13], [0.16, 0.55, s * 0.13], 0.025, M.gun); S.rod([-0.14, 0.27, s * 0.14], [-0.1, 0.42, s * 0.13], 0.02, M.metal); }
+      S.rod([-0.5, 0.39, 0], [0.18, 0.69, 0], 0.095, M.white, { seg: 12 });
+      S.rod([-0.2, 0.522, 0], [-0.1, 0.567, 0], 0.099, M.team, { seg: 12 });
+      S.rod([0.18, 0.69, 0], [0.31, 0.747, 0], 0.096, M.red, { r2: 0.045, seg: 12 }); S.rod([0.31, 0.747, 0], [0.42, 0.796, 0], 0.045, M.red, { r2: 0.002, seg: 12 });
+      for (const s of [-1, 1]) S.box(-0.46, 0.37, s * 0.12, 0.13, 0.015, 0.1, M.ironD, { rz: 0.42 });
+      S.box(-0.46, 0.45, 0, 0.13, 0.11, 0.015, M.ironD, { rz: 0.42 }); lights(S, 0.53, 0.3, 0.16);
+      a.muzzle = [0.2, 0.75];
+    },
+    e_teslatank(a) {
+      const S = a.body; tracks(S, 0.96, 0.28, 0.18, 0.18);
+      S.box(0, 0.12, 0, 0.92, 0.16, 0.42, M.iron, { b: 0.06 });
+      for (const s of [-1, 1]) { S.box(-0.03, 0.2, s * 0.3, 0.9, 0.06, 0.16, M.ironD); S.box(-0.05, 0.26, s * 0.3, 0.55, 0.06, 0.09, M.rust); rivets(S, -0.3, 0.18, 0.325, s * 0.3); for (let i = 0; i < 3; i++) S.torus(0.3, 0.3, s * 0.28, 0.05 - i * 0.006, 0.012, M.copper, { ry: Math.PI / 2 }); }
+      S.box(0.36, 0.27, 0, 0.16, 0.07, 0.26, M.ironD); lights(S, 0.47, 0.2, 0.1); pipes(S, -0.4, 0.28, 0.14, 0.14);
+      const T = a.part('turret', [-0.08, 0.28, 0]);
+      T.cyl(0, 0, 0, 0.21, 0.09, M.ironD, { seg: 10 }); T.cyl(0, 0.09, 0, 0.16, 0.03, M.team, { seg: 10 });
+      T.cyl(0, 0.12, 0, 0.055, 0.34, M.concL);
+      for (let i = 0; i < 4; i++) T.torus(0, 0.17 + i * 0.075, 0, 0.13 - i * 0.016, 0.026, M.copper, { rx: Math.PI / 2 });
+      T.ball(0, 0.53, 0, 0.1, M.metal); T.torus(0, 0.53, 0, 0.105, 0.012, M.cyan, { rx: Math.PI / 2 });
+      for (const s of [-1, 1]) { T.rod([-0.05, 0.08, s * 0.16], [0.2, 0.34, s * 0.12], 0.018, M.metal); T.ball(0.2, 0.34, s * 0.12, 0.028, M.cyan); }
+      a.muzzle = [0.05, 0.81];
+    },
+    m_transport(a) {
+      const S = a.body;
+      S.prism([[-0.72, -0.44], [0.52, -0.44], [0.76, -0.24], [0.76, 0.24], [0.52, 0.44], [-0.72, 0.44]], -0.02, 0.18, M.rubber, { tx: 0.93 });
+      S.prism([[-0.66, -0.38], [0.48, -0.38], [0.68, -0.2], [0.68, 0.2], [0.48, 0.38], [-0.66, 0.38]], 0.16, 0.1, M.steel, { tx: 0.95 });
+      S.box(0.04, 0.25, 0, 0.72, 0.03, 0.46, M.steelD);
+      for (const s of [-1, 1]) {
+        S.box(0, 0.26, s * 0.33, 1.05, 0.13, 0.07, M.steelL); S.box(0, 0.33, s * 0.368, 0.7, 0.05, 0.012, M.team, { b: 0 });
+        S.cyl(-0.58, 0.48, s * 0.22, 0.2, 0.14, M.steelD, { axis: 'x', seg: 18 }); S.torus(-0.66, 0.48, s * 0.22, 0.2, 0.025, M.steel, { ry: Math.PI / 2 });
+        for (let i = 0; i < 3; i++) S.box(-0.665, 0.475, s * 0.22, 0.012, 0.36, 0.03, M.metal, { b: 0, rx: i * 1.047 });
+      }
+      S.box(0.25, 0.26, 0.2, 0.2, 0.26, 0.15, M.steelL); S.box(0.36, 0.42, 0.2, 0.02, 0.06, 0.12, M.glass); antenna(S, 0.2, 0.52, 0.22, 0.24); lights(S, 0.74, 0.14, 0.18);
+    },
+    e_transport(a) {
+      const S = a.body;
+      hull(S, 1.45, 0.82, 0.16, M.ironD);
+      for (const s of [-1, 1]) { S.box(-0.06, 0.14, s * 0.32, 1.0, 0.18, 0.1, M.iron); rivets(S, -0.52, 0.4, 0.33, s * 0.34); }
+      S.box(0.52, 0.14, 0, 0.07, 0.2, 0.55, M.rust); for (const z of [-0.18, 0, 0.18]) S.box(0.56, 0.16, z, 0.015, 0.17, 0.04, M.ironD, { b: 0 });
+      S.box(-0.52, 0.14, 0, 0.26, 0.34, 0.46, M.iron, { b: 0.05 }); S.box(-0.385, 0.38, 0, 0.02, 0.06, 0.32, M.warm, { b: 0 }); S.box(-0.56, 0.48, 0, 0.2, 0.04, 0.48, M.team); pipes(S, -0.6, 0.48, 0.14, 0.2);
+    },
+    m_destroyer(a) {
+      const S = a.body; hull(S, 1.75, 0.5, 0.17, M.steel);
+      S.prism([[-0.45, -0.15], [0.08, -0.15], [0.2, 0], [0.08, 0.15], [-0.45, 0.15]], 0.15, 0.17, M.steelL, { tx: 0.82 });
+      S.box(-0.14, 0.32, 0, 0.28, 0.13, 0.22, M.steel); S.box(0.005, 0.37, 0, 0.012, 0.045, 0.18, M.glass, { b: 0 });
+      S.rod([-0.24, 0.45, 0], [-0.26, 0.86, 0], 0.016, M.gun); S.rod([-0.25, 0.7, -0.12], [-0.25, 0.7, 0.12], 0.008, M.metal); S.ball(-0.26, 0.87, 0, 0.018, M.redG);
+      S.cyl(-0.38, 0.32, 0, 0.07, 0.2, M.steelD); S.cyl(-0.38, 0.5, 0, 0.075, 0.04, M.team);
+      S.box(-0.66, 0.15, 0, 0.2, 0.08, 0.24, M.steelD); S.cyl(-0.66, 0.23, 0, 0.07, 0.012, M.team);
+      for (const s of [-1, 1]) S.cyl(0.14, 0.2, s * 0.16, 0.035, 0.3, M.gun, { axis: 'x' });
+      const D = a.part('spin', [-0.25, 0.76, 0], { speed: 2.4 }); D.box(0, 0, 0, 0.03, 0.06, 0.22, M.steelL);
+      const T = a.part('turret', [0.42, 0.15, 0]); T.prism([[-0.13, -0.12], [0.08, -0.12], [0.16, 0], [0.08, 0.12], [-0.13, 0.12]], 0, 0.13, M.steelL, { tx: 0.75 }); T.box(-0.08, 0.12, 0, 0.04, 0.025, 0.19, M.team); gun(T, 0.1, 0.07, 0, 0.34, 0.028);
+      a.muzzle = [0.86, 0.24];
+    },
+    m_aegis(a) {
+      const S = a.body; hull(S, 1.75, 0.66, 0.2, M.steel);
+      S.prism([[-0.4, -0.22], [0.06, -0.22], [0.2, -0.08], [0.2, 0.08], [0.06, 0.22], [-0.4, 0.22]], 0.18, 0.3, M.steelL, { tx: 0.72 });
+      for (const s of [-1, 1]) S.box(-0.12, 0.29, s * 0.195, 0.22, 0.13, 0.02, M.glass, { rx: -s * 0.2 });
+      S.box(-0.2, 0.48, 0, 0.1, 0.03, 0.32, M.team); S.rod([-0.2, 0.5, 0], [-0.2, 0.82, 0], 0.022, M.metal); S.ball(-0.2, 0.84, 0, 0.03, M.cyan);
+      for (const x of [0.4, -0.64]) { S.box(x, 0.16, 0, 0.3, 0.09, 0.32, M.steelD); for (let i = 0; i < 3; i++) for (const j of [-1, 1]) { S.cyl(x - 0.09 + i * 0.09, 0.25, j * 0.07, 0.033, 0.014, M.black); S.cone(x - 0.09 + i * 0.09, 0.255, j * 0.07, 0.022, 0.04, M.red); } }
+      const D = a.part('spin', [-0.2, 0.72, 0], { speed: 1.8 }); D.ball(0, 0, 0, 0.17, M.steelL, { half: true, rz: -1.75, sy: 0.35 });
+      a.muzzle = [0.4, 0.45];
+    },
+    m_carrier(a) {
+      const S = a.body; hull(S, 2.3, 0.86, 0.22, M.steel);
+      S.prism([[-1.1, -0.42], [0.62, -0.48], [1.04, -0.2], [1.04, 0.22], [0.62, 0.48], [-1.1, 0.42]], 0.2, 0.08, M.gun);
+      for (let x = -0.95; x < 0.8; x += 0.26) S.box(x, 0.28, -0.04, 0.14, 0.006, 0.025, M.white, { b: 0 });
+      S.box(-0.1, 0.28, 0.2, 1.5, 0.006, 0.02, M.yellow, { b: 0, ry: 0.1 });
+      for (const [x, z] of [[-0.6, 0.22], [0.42, 0.24], [-0.9, -0.14]]) { wing(S, [[x + 0.2, z], [x - 0.08, z - 0.13], [x - 0.04, z], [x - 0.08, z + 0.13]], 0.32, 0.03, M.steelL); S.box(x - 0.04, 0.34, z, 0.08, 0.05, 0.015, M.team); }
+      S.box(-0.2, 0.28, -0.3, 0.42, 0.22, 0.18, M.steelL); S.box(-0.22, 0.5, -0.3, 0.3, 0.12, 0.17, M.steel); S.box(-0.064, 0.54, -0.3, 0.012, 0.045, 0.15, M.cyan, { b: 0 }); S.box(-0.22, 0.62, -0.3, 0.14, 0.04, 0.18, M.team); antenna(S, -0.3, 0.64, -0.3, 0.3);
+      for (let x = -0.95; x < 0.9; x += 0.37) for (const s of [-1, 1]) S.ball(x, 0.29, s * 0.4, 0.016, M.warm, { seg: 5, rows: 3 });
+      const D = a.part('spin', [-0.18, 0.8, -0.3], { speed: 2 }); D.box(0, 0, 0, 0.035, 0.07, 0.26, M.steelL); D.cyl(0, -0.16, 0, 0.012, 0.16, M.gun);
+      a.muzzle = [0.3, 0.45];
+    },
+    e_sub(a) {
+      const S = a.body, m = mat('#4a4640', 0.55, 0.6);
+      S.ball(0, 0, 0, 0.2, m, { sx: 4, sy: 0.75, seg: 20 }); S.box(0, 0.11, 0, 1.1, 0.05, 0.17, M.ironD);
+      S.prism([[-0.22, -0.09], [0.16, -0.09], [0.26, 0], [0.16, 0.09], [-0.22, 0.09]], 0.14, 0.24, M.iron, { tx: 0.78 });
+      S.box(-0.04, 0.27, 0, 0.3, 0.05, 0.19, M.team); S.rod([-0.06, 0.36, 0], [-0.06, 0.6, 0], 0.018, M.metal); S.box(-0.03, 0.57, 0, 0.07, 0.035, 0.035, M.gun); S.ball(0.0, 0.575, 0, 0.012, M.redG);
+      S.box(-0.72, 0.02, 0, 0.14, 0.26, 0.025, M.ironD); S.box(-0.7, 0.0, 0, 0.12, 0.025, 0.4, M.ironD); rivets(S, 0.3, 0.66, 0.145, 0.05); rivets(S, -0.6, -0.3, 0.145, -0.05);
+      a.muzzle = [0.85, 0.05];
+    },
+    e_scorpion(a) {
+      const S = a.body; hull(S, 1.2, 0.54, 0.15, M.iron);
+      S.box(-0.36, 0.13, 0, 0.28, 0.2, 0.3, M.rust); S.box(-0.215, 0.24, 0, 0.012, 0.05, 0.2, M.warm, { b: 0 }); S.box(-0.38, 0.33, 0, 0.2, 0.035, 0.32, M.team);
+      S.rod([-0.48, 0.33, 0], [-0.52, 0.74, 0], 0.012, M.black); S.box(-0.6, 0.62, 0, 0.15, 0.1, 0.008, M.team, { b: 0 });
+      pipes(S, -0.48, 0.2, 0.19, 0.18); for (const s of [-1, 1]) S.cone(0.56, 0.12, s * 0.07, 0.025, 0.16, M.metal, { rz: -Math.PI / 2 });
+      const T = a.part('turret', [0.14, 0.13, 0]); T.cyl(0, 0, 0, 0.15, 0.11, M.iron, { seg: 8 }); T.cyl(0, 0.11, 0, 0.1, 0.025, M.team, { seg: 8 });
+      for (const s of [-1, 1]) { T.rod([0.06, 0.08, s * 0.06], [0.38, 0.2, s * 0.06], 0.022, M.gun); T.rod([0.33, 0.18, s * 0.06], [0.4, 0.207, s * 0.06], 0.035, M.ironD); }
+      a.muzzle = [0.52, 0.35];
+    },
+    e_squid(a) {
+      const S = a.body, m = mat('#514c43', 0.5, 0.65);
+      S.ball(-0.1, 0.06, 0, 0.27, m, { sx: 1.3, sy: 0.8 }); S.box(-0.14, 0.22, 0, 0.3, 0.07, 0.34, M.team, { b: 0.03 });
+      S.ball(0.22, 0.14, 0, 0.08, M.orange); S.torus(0.23, 0.14, 0, 0.095, 0.022, M.ironD, { ry: Math.PI / 2 });
+      for (const s of [-1, 1]) {
+        const an = [6, 0, 0];
+        S.rod([-0.05, 0.08, s * 0.22], [0.2, 0.12, s * 0.42], 0.06, M.rust, { anim: an, seg: 8 }); S.ball(0.2, 0.12, s * 0.42, 0.068, M.ironD, { anim: an });
+        S.rod([0.2, 0.12, s * 0.42], [0.48, 0.08, s * 0.25], 0.048, M.iron, { anim: an, seg: 8 });
+        S.rod([0.48, 0.08, s * 0.25], [0.66, 0.07, s * 0.1], 0.028, M.metal, { r2: 0.004, anim: an }); S.rod([0.48, 0.08, s * 0.25], [0.64, 0.07, s * 0.33], 0.022, M.metal, { r2: 0.004, anim: an });
+      }
+      S.cyl(-0.52, 0.06, 0, 0.08, 0.14, M.ironD, { axis: 'x' }); S.box(-0.61, 0.055, 0, 0.012, 0.28, 0.035, M.metal, { b: 0 }); S.box(-0.61, 0.18, 0, 0.012, 0.035, 0.28, M.metal, { b: 0 });
+    },
+    e_dreadnought(a) {
+      const S = a.body, m = mat('#5a554a', 0.55, 0.55); hull(S, 2.35, 0.82, 0.24, m);
+      S.prism([[-0.38, -0.24], [0.12, -0.24], [0.26, -0.1], [0.26, 0.1], [0.12, 0.24], [-0.38, 0.24]], 0.22, 0.2, M.iron, { tx: 0.86 });
+      S.box(-0.16, 0.42, 0, 0.28, 0.24, 0.26, M.ironD); S.box(-0.012, 0.52, 0, 0.012, 0.05, 0.2, M.warm, { b: 0 }); S.box(-0.18, 0.66, 0, 0.22, 0.05, 0.3, M.team);
+      for (const z of [-0.1, 0.1]) { S.cyl(-0.34, 0.4, z, 0.06, 0.42, M.rust); S.cyl(-0.34, 0.8, z, 0.07, 0.05, M.black); }
+      for (const s of [-1, 1]) { S.rod([0.06, 0.28, s * 0.27], [0.4, 0.55, s * 0.29], 0.065, M.white, { seg: 10 }); S.rod([0.4, 0.55, s * 0.29], [0.5, 0.63, s * 0.29], 0.064, M.red, { r2: 0.004, seg: 10 }); rivets(S, -0.9, 0.7, 0.245, s * 0.36, 0.13); }
+      const T = a.part('turret', [0.68, 0.22, 0]);
+      T.cyl(0, 0, 0, 0.19, 0.14, M.iron, { seg: 8 }); T.cyl(0, 0.14, 0, 0.11, 0.025, M.team, { seg: 8 }); for (const s of [-1, 1]) gun(T, 0.14, 0.08, s * 0.065, 0.36, 0.032, M.ironD);
+      S.cyl(-0.76, 0.22, 0, 0.17, 0.13, M.iron, { seg: 8 }); for (const s of [-1, 1]) S.rod([-0.76, 0.3, s * 0.06], [-1.16, 0.32, s * 0.06], 0.03, M.ironD);
+      a.muzzle = [1.18, 0.3];
+    },
+    m_jet(a) {
+      const S = a.body;
+      wing(S, [[0.62, 0], [0.24, -0.09], [-0.3, -0.52], [-0.4, -0.5], [-0.26, -0.13], [-0.45, -0.1], [-0.45, 0.1], [-0.26, 0.13], [-0.4, 0.5], [-0.3, 0.52], [0.24, 0.09]], 0.05, 0.035, M.steelL);
+      S.ball(0.04, 0.09, 0, 0.11, M.steel, { sx: 4.2, sy: 0.75, seg: 16 }); S.cone(0.58, 0.09, 0, 0.055, 0.2, M.steelD, { rz: -Math.PI / 2 });
+      S.ball(0.22, 0.145, 0, 0.065, M.glass, { sx: 2.1, sy: 0.8 });
+      for (const s of [-1, 1]) {
+        S.box(-0.28, 0.12, s * 0.13, 0.17, 0.19, 0.018, M.steelD, { rx: s * 0.45 }); S.box(-0.3, 0.2, s * 0.175, 0.1, 0.05, 0.022, M.team, { rx: s * 0.45 });
+        S.box(-0.2, 0.082, s * 0.34, 0.11, 0.012, 0.13, M.team, { ry: -s * 0.7, b: 0 });
+        S.cyl(-0.46, 0.085, s * 0.065, 0.045, 0.09, M.gun, { axis: 'x' }); S.cyl(-0.515, 0.085, s * 0.065, 0.033, 0.02, M.cyan, { axis: 'x' });
+        S.cyl(-0.04, 0.02, s * 0.27, 0.025, 0.26, M.white, { axis: 'x' }); S.cone(0.09, 0.02, s * 0.27, 0.025, 0.07, M.red, { rz: -Math.PI / 2 });
+      }
+      a.muzzle = [0.6, 0.06];
+    },
+    m_eagle(a) {
+      const S = a.body;
+      wing(S, [[0.24, -0.12], [-0.14, -0.76], [-0.32, -0.74], [-0.2, -0.14], [-0.2, 0.14], [-0.32, 0.74], [-0.14, 0.76], [0.24, 0.12]], 0.07, 0.04, M.steel);
+      S.prism([[0.74, 0], [0.44, -0.13], [-0.42, -0.16], [-0.52, 0], [-0.42, 0.16], [0.44, 0.13]], 0.03, 0.14, M.steelL, { tx: 0.86, tz: 0.6 });
+      S.ball(0.36, 0.17, 0, 0.065, M.glass, { sx: 2, sy: 0.8 });
+      for (const s of [-1, 1]) {
+        S.box(-0.14, 0.04, s * 0.28, 0.4, 0.12, 0.13, M.steelD, { b: 0.04 }); S.cyl(-0.355, 0.1, s * 0.28, 0.05, 0.05, M.cyan, { axis: 'x' });
+        S.box(-0.2, 0.115, s * 0.66, 0.13, 0.012, 0.16, M.team, { b: 0 });
+        wing(S, [[-0.26, s * 0.1], [-0.56, s * 0.36], [-0.62, s * 0.34], [-0.48, s * 0.08]], 0.09, 0.025, M.steel);
+        S.box(-0.4, 0.14, s * 0.11, 0.18, 0.22, 0.02, M.team, { rx: s * 0.35 });
+        for (const z of [0.42, 0.54]) { S.cyl(-0.08, 0.03, s * z, 0.028, 0.24, M.white, { axis: 'x' }); S.cone(0.04, 0.03, s * z, 0.028, 0.08, M.red, { rz: -Math.PI / 2 }); }
+      }
+      a.muzzle = [0.75, 0.08];
+    },
+    e_zeppelin(a) {
+      const S = a.body, m = mat('#645e52', 0.6, 0.4);
+      const rib = (x) => 0.462 * Math.sqrt(Math.max(0, 1 - (x / 1.081) * (x / 1.081)));
+      S.ball(0, 0.55, 0, 0.46, m, { sx: 2.35, sz: 1.05, seg: 26, rows: 16 });
+      for (const x of [-0.6, -0.24, 0.12, 0.48]) S.torus(x, 0.55, 0, rib(x), 0.022, M.ironD, { ry: Math.PI / 2, n: 36 });
+      S.torus(0.3, 0.55, 0, rib(0.3), 0.05, M.team, { ry: Math.PI / 2, n: 36 });
+      S.box(0, 0.98, 0, 1.3, 0.06, 0.2, M.ironD); rivets(S, -0.55, 0.55, 1.045, 0.07, 0.13);
+      S.cone(1.1, 0.55, 0, 0.13, 0.28, M.rust, { rz: -Math.PI / 2 });
+      for (const s of [-1, 1]) { S.box(-0.92, 0.53, s * 0.36, 0.34, 0.035, 0.32, M.ironD, { ry: s * 0.25 }); S.box(-1.0, 0.54, s * 0.5, 0.18, 0.045, 0.08, M.team); S.rod([-0.1, 0.4, s * 0.4], [-0.1, 0.3, s * 0.66], 0.03, M.ironD); S.cyl(-0.1, 0.3, s * 0.68, 0.085, 0.24, M.rust, { axis: 'x' }); S.box(-0.24, 0.14, s * 0.68, 0.012, 0.32, 0.03, M.metal, { b: 0 }); S.box(-0.24, 0.285, s * 0.68, 0.012, 0.03, 0.32, M.metal, { b: 0 }); }
+      S.box(-0.95, 0.88, 0, 0.34, 0.34, 0.035, M.team, { rz: 0.35 });
+      S.prism([[-0.4, -0.14], [0.34, -0.14], [0.48, 0], [0.34, 0.14], [-0.4, 0.14]], -0.02, 0.16, M.ironD, { tx: 1.05 });
+      for (let x = -0.3; x <= 0.24; x += 0.135) for (const s of [-1, 1]) S.box(x, 0.05, s * 0.15, 0.06, 0.04, 0.008, M.warm, { b: 0 });
+      gun(S, 0.3, 0.03, 0, 0.3, 0.025);
+      a.muzzle = [0.6, 0.03];
+    },
+  };
+
+  // ---------------------------------------------------------------- nation special troops and champions
+  const cape = (o, m, len, w) => { const k = o.k; o.S.prism([[-0.15 * k, -w * k], [-0.08 * k, -w * k], [-0.08 * k, w * k], [-0.15 * k, w * k]], (0.6 - len) * k, len * k, m, { tx: 0.8, tz: 0.55, dx: 0.06 * k }); o.B(-0.07, 0.585, 0, 0.05, 0.04, 0.22, M.team); };
+  const banner = (o) => { o.rod([-0.11, 0.45, -0.08], [-0.14, 1.12, -0.08], 0.008, M.brass); o.B(-0.141, 0.9, 0.0, 0.01, 0.17, 0.15, M.team, { b: 0 }); o.B(-0.142, 0.885, 0.0, 0.011, 0.016, 0.155, M.brass, { b: 0 }); o.ball(-0.14, 1.135, -0.08, 0.018, M.brass); };
+  Object.assign(CR, {
+    u_blight: { suit: '#474a2e', helm: 'stahl', gun: 'sprayer', pack: 'gas', plates: true, s: 1.14, coat: true, visor: 'green' },
+    c_vane: { suit: '#3d4756', helm: 'officer', gun: 'pistol', coat: true, s: 1.18, extra: (o) => { cape(o, mat('#59202a', 0.95, 0, 0, 0, 3), 0.4, 0.11); banner(o); o.rod([0.03, 0.4, -0.12], [0.3, 0.22, -0.16], 0.009, M.metal); o.B(0.03, 0.385, -0.12, 0.022, 0.05, 0.04, M.brass); for (const s of [-1, 1]) o.ball(0, 0.605, s * 0.12, 0.03, M.brass, { sy: 0.5 }); } },
+    c_roe: { suit: '#5a3524', helm: 'weld', gun: 'sprayer', pack: 'gas', plates: true, s: 1.16, extra: (o) => { for (const s of [-1, 1]) o.cyl(-0.1, 0.63, s * 0.11, 0.022, 0.16, M.ironD); for (const s of [-1, 1]) o.ball(-0.1, 0.8, s * 0.11, 0.02, M.orange); o.ball(0.43, o.gy, o.gz, 0.022, M.orange); } },
+    c_quinn: { suit: '#8a8f92', helm: 'cap', gun: 'arc', coat: true, s: 1.1, visor: 'cyan', extra: (o) => { o.B(-0.11, 0.42, 0, 0.06, 0.16, 0.13, M.steelD); o.S.torus(-0.12 * o.k, 0.7 * o.k, 0, 0.11 * o.k, 0.008 * o.k, M.cyan, { ry: Math.PI / 2 }); for (const s of [-1, 1]) { o.ball(0.02, 0.86, s * 0.17, 0.032, M.steelL, { sy: 0.6 }); o.ball(0.048, 0.86, s * 0.17, 0.012, M.cyan); o.rod([0.02, 0.86, s * 0.13], [0.02, 0.86, s * 0.22], 0.006, M.gun); } } },
+    c_marr: { suit: '#4a3a2a', helm: 'full', gun: 'twin', s: 1.14, visor: 'warm', extra: (o) => { for (const s of [-1, 1]) { o.S.prism([[-0.16 * o.k, s * 0.04 * o.k], [-0.08 * o.k, s * 0.05 * o.k], [-0.2 * o.k, s * 0.34 * o.k], [-0.27 * o.k, s * 0.33 * o.k]], 0.54 * o.k, 0.018 * o.k, M.steel); o.B(-0.22, 0.56, s * 0.3, 0.06, 0.008, 0.03, M.team); o.cyl(-0.13, 0.45, s * 0.055, 0.03, 0.15, M.gun); o.ball(-0.13, 0.43, s * 0.055, 0.025, M.orange); } o.B(0.02, 0.6, 0, 0.11, 0.03, 0.11, M.tan); o.rod([-0.04, 0.6, 0.05], [-0.19, 0.55, 0.09], 0.02, M.red); } },
+    c_korr: { suit: '#4a4844', helm: 'full', plates: true, s: 1.3, visor: 'redG', gun: 'none', extra: (o) => { o.B(0.19, 0.2, -0.13, 0.03, 0.42, 0.22, M.ironD, { b: 0.012 }); o.B(0.21, 0.44, -0.13, 0.012, 0.1, 0.1, M.team); o.B(0.208, 0.3, -0.13, 0.012, 0.03, 0.2, M.rust); o.rod([0.04, 0.3, 0.15], [0.14, 0.72, 0.17], 0.014, M.gun); o.B(0.15, 0.69, 0.17, 0.11, 0.1, 0.1, M.ironD, { b: 0.015 }); for (const s of [-1, 1]) o.S.cone(0.01 * o.k, 0.6 * o.k, s * 0.14 * o.k, 0.025 * o.k, 0.09 * o.k, M.metal); } },
+    c_sahra: { suit: '#8a7250', helm: 'none', gun: 'sniper', coat: true, s: 1.14, extra: (o) => { const veil = mat('#5a3f2c', 0.95, 0, 0, 0, 3); o.ball(-0.012, 0.69, 0, 0.065, veil, { sy: 1.12 }); o.B(0.04, 0.64, 0, 0.025, 0.04, 0.07, veil); o.B(0.052, 0.678, 0, 0.012, 0.012, 0.05, M.warm, { b: 0 }); cape(o, veil, 0.42, 0.12); o.rod([-0.06, 0.34, 0.1], [-0.22, 0.2, 0.2], 0.008, M.metal); } },
+    c_nettle: { suit: '#3c3a2a', helm: 'none', gun: 'none', coat: true, s: 1.12, extra: (o) => { const hood = mat('#2e3524', 0.98, 0, 0, 0, 3); o.ball(-0.015, 0.69, 0, 0.072, hood, { sy: 1.1 }); o.S.cone(-0.05 * o.k, 0.72 * o.k, 0, 0.045 * o.k, 0.1 * o.k, hood, { rz: 0.7 }); cape(o, hood, 0.45, 0.12); o.rod([0.05, 0.05, 0.16], [0.02, 0.9, 0.16], 0.012, M.wood); o.ball(0.02, 0.93, 0.16, 0.04, M.green); o.S.torus(0.02 * o.k, 0.93 * o.k, 0.16 * o.k, 0.055 * o.k, 0.008 * o.k, M.rust, { rx: 0.5 }); for (const s of [-1, 0, 1]) o.cyl(0.05, 0.33, s * 0.07, 0.018, 0.06, M.green); } },
+    c_hakon: { suit: '#475664', helm: 'stahl', gun: 'none', plates: true, coat: true, s: 1.32, extra: (o) => { const fur = mat('#8d857a', 1, 0, 0, 0, 3); for (let i = 0; i < 26; i++) o.ball(-0.06 + hash(i, 41) * 0.05, 0.56 + hash(i, 42) * 0.07, -0.14 + i * 0.0112, 0.032, i & 1 ? fur : mat('#6b645a', 1, 0, 0, 0, 3), { seg: 6, rows: 4 }); cape(o, mat('#2c3a4c', 0.95, 0, 0, 0, 3), 0.42, 0.13); o.rod([0.02, 0.28, 0.15], [0.22, 0.72, 0.17], 0.013, M.wood); o.S.prism([[0.19 * o.k, 0.155 * o.k], [0.34 * o.k, 0.155 * o.k], [0.34 * o.k, 0.19 * o.k], [0.19 * o.k, 0.19 * o.k]], 0.64 * o.k, 0.13 * o.k, M.ice, { tx: 0.6 }); for (const s of [-1, 1]) o.S.cone(-0.01 * o.k, 0.73 * o.k, s * 0.062 * o.k, 0.016 * o.k, 0.085 * o.k, M.white, { rx: s * 0.8 }); } },
+  });
+
+  Object.assign(UNIT, {
+    u_ridgeback(a) {
+      const S = a.body;
+      for (const s of [-1, 1]) {
+        const an = [s < 0 ? 1 : 2, 0, 0.58], z = s * 0.24;
+        S.rod([0, 0.6, z], [-0.19, 0.36, z], 0.06, M.steelD, { anim: an, seg: 8 }); S.rod([-0.19, 0.36, z], [0.05, 0.08, z], 0.042, M.steel, { anim: an, seg: 8 });
+        S.ball(-0.19, 0.36, z, 0.065, M.gun, { anim: an }); S.box(0.08, 0, z, 0.27, 0.07, 0.15, M.ironD, { anim: an }); S.rod([-0.05, 0.55, z], [-0.14, 0.22, z], 0.016, M.metal, { anim: an });
+      }
+      S.box(-0.02, 0.54, 0, 0.22, 0.14, 0.4, M.gun);
+      const T = a.part('turret', [0, 0.66, 0]);
+      T.prism([[-0.3, -0.17], [0.16, -0.17], [0.3, -0.07], [0.3, 0.07], [0.16, 0.17], [-0.3, 0.17]], 0, 0.22, M.steel, { tx: 0.78, tz: 0.82 });
+      T.box(0.25, 0.09, 0, 0.05, 0.05, 0.16, M.glass); T.box(-0.14, 0.215, 0, 0.16, 0.022, 0.26, M.team);
+      for (const s of [-1, 1]) { T.box(0, 0.03, s * 0.23, 0.24, 0.12, 0.09, M.steelD); gun(T, 0.1, 0.09, s * 0.23, 0.4, 0.022); T.box(-0.08, 0.15, s * 0.23, 0.12, 0.05, 0.07, M.olive); }
+      antenna(T, -0.24, 0.2, 0.1, 0.3); hatch(T, -0.05, 0.22, -0.07, 0.06);
+      a.muzzle = [0.55, 0.76];
+    },
+    u_cinder(a) {
+      const S = a.body;
+      S.prism(hullShape(1.08, 0.72), 0.0, 0.12, M.rubber, { tx: 1.04 });
+      S.prism(hullShape(0.98, 0.58), 0.12, 0.13, M.steel, { tx: 0.85 });
+      for (const s of [-1, 1]) { S.cyl(-0.38, 0.33, s * 0.2, 0.15, 0.07, M.steelD, { axis: 'x', seg: 18 }); S.torus(-0.42, 0.33, s * 0.2, 0.15, 0.022, M.gun, { ry: Math.PI / 2 }); S.cyl(-0.08, 0.3, s * 0.2, 0.075, 0.3, M.red, { axis: 'x', seg: 12 }); S.cyl(-0.08, 0.3, s * 0.2, 0.08, 0.04, M.yellow, { axis: 'x', seg: 12 }); S.box(0.1, 0.13, s * 0.31, 0.4, 0.04, 0.012, M.team, { b: 0 }); }
+      const T = a.part('turret', [0.12, 0.25, 0]);
+      T.cyl(0, 0, 0, 0.14, 0.1, M.steelL, { seg: 10 }); T.box(-0.02, 0.09, 0, 0.16, 0.05, 0.18, M.team);
+      for (const s of [-1, 1]) { T.rod([0.08, 0.05, s * 0.06], [0.42, 0.05, s * 0.06], 0.026, M.ironD, { seg: 8 }); T.cyl(0.44, 0.05, s * 0.06, 0.04, 0.06, M.gun, { axis: 'x' }); T.ball(0.475, 0.05, s * 0.06, 0.018, M.orange); }
+      a.muzzle = [0.6, 0.31];
+    },
+    u_aegis(a) {
+      const S = a.body; tracks(S, 1.02, 0.3, 0.19, 0.19);
+      S.prism([[-0.5, -0.24], [0.34, -0.24], [0.5, -0.12], [0.5, 0.12], [0.34, 0.24], [-0.5, 0.24]], 0.14, 0.18, M.steel, { tx: 0.9 });
+      S.box(0.26, 0.31, 0, 0.2, 0.13, 0.32, M.steelL, { b: 0.04 }); S.box(0.365, 0.35, 0, 0.012, 0.05, 0.24, M.glass, { b: 0 });
+      S.cyl(-0.18, 0.32, 0, 0.22, 0.1, M.steelD, { seg: 18 }); S.cyl(-0.18, 0.42, 0, 0.08, 0.2, M.gun);
+      for (const s of [-1, 1]) { S.box(-0.05, 0.22, s * 0.36, 0.7, 0.05, 0.012, M.team, { b: 0 }); S.rod([-0.45, 0.32, s * 0.2], [-0.2, 0.6, s * 0.06], 0.014, M.copper); }
+      const D = a.part('spin', [-0.18, 0.68, 0], { speed: 1.4 });
+      D.torus(0, 0, 0, 0.25, 0.03, M.steelL, { rx: Math.PI / 2 }); D.torus(0, 0.012, 0, 0.18, 0.012, M.cyan, { rx: Math.PI / 2 }); D.ball(0, 0, 0, 0.09, M.cyan, { sy: 0.7 });
+      for (let i = 0; i < 4; i++) { const an = i * TAU / 4; D.rod([0, -0.04, 0], [Math.cos(an) * 0.25, 0, Math.sin(an) * 0.25], 0.012, M.gun); D.box(Math.cos(an) * 0.26, -0.03, Math.sin(an) * 0.26, 0.06, 0.09, 0.06, M.steelD, { ry: -an }); }
+      lights(S, 0.51, 0.22, 0.1); a.muzzle = [0.4, 0.5];
+    },
+    u_petrel(a) {
+      const S = a.body;
+      S.prism([[-0.3, -0.13], [0.3, -0.14], [0.52, -0.06], [0.52, 0.06], [0.3, 0.14], [-0.3, 0.13]], 0.14, 0.2, M.steel, { tx: 0.8, tz: 0.7 });
+      S.ball(0.3, 0.31, 0, 0.11, M.glass, { sx: 1.45, sy: 0.75 });
+      S.rod([-0.25, 0.27, 0], [-0.85, 0.33, 0], 0.075, M.steelD, { r2: 0.03, seg: 8 }); S.box(-0.83, 0.3, 0, 0.13, 0.2, 0.025, M.steel); S.box(-0.81, 0.42, 0, 0.09, 0.05, 0.028, M.team);
+      for (const s of [-1, 1]) { S.box(0, 0.19, s * 0.26, 0.2, 0.03, 0.3, M.steelD); S.cyl(0.02, 0.16, s * 0.32, 0.055, 0.28, M.olive, { axis: 'x', seg: 10 }); S.cyl(0.165, 0.16, s * 0.32, 0.035, 0.01, M.black, { axis: 'x' }); S.box(-0.02, 0.222, s * 0.38, 0.14, 0.008, 0.06, M.team); S.rod([-0.25, 0.0, s * 0.19], [0.28, 0.0, s * 0.19], 0.018, M.gun); S.rod([0.12, 0.0, s * 0.19], [0.1, 0.16, s * 0.1], 0.014, M.gun); S.rod([-0.14, 0.0, s * 0.19], [-0.12, 0.16, s * 0.1], 0.014, M.gun); }
+      gun(S, 0.45, 0.12, 0, 0.18, 0.018);
+      S.cyl(-0.04, 0.33, 0, 0.04, 0.13, M.gun);
+      const R = a.part('spin', [-0.04, 0.48, 0], { speed: 17 });
+      for (let i = 0; i < 4; i++) { const an = i * TAU / 4; R.box(Math.cos(an) * 0.38, 0, -Math.sin(an) * 0.38, 0.72, 0.008, 0.055, M.black, { ry: an, b: 0 }); }
+      R.cyl(0, -0.02, 0, 0.045, 0.06, M.metal);
+      const Q = a.part('spin', [-0.86, 0.38, 0.05], { speed: 26 }); Q.box(0, 0, 0, 0.3, 0.008, 0.03, M.black, { b: 0 }); Q.box(0, 0, 0, 0.03, 0.008, 0.3, M.black, { b: 0 });
+      a.muzzle = [0.7, 0.12];
+    },
+    u_ram(a) {
+      const S = a.body; tracks(S, 1.1, 0.33, 0.24, 0.22);
+      S.box(-0.08, 0.17, 0, 0.82, 0.2, 0.46, M.iron, { b: 0.05 });
+      S.prism([[-0.42, -0.2], [-0.02, -0.2], [-0.02, 0.2], [-0.42, 0.2]], 0.36, 0.3, M.ironD, { tx: 0.8 }); S.box(-0.03, 0.52, 0, 0.02, 0.06, 0.26, M.glass, { b: 0 });
+      S.box(-0.22, 0.655, 0, 0.24, 0.025, 0.3, M.team); pipes(S, -0.46, 0.36, 0.16, 0.34);
+      S.box(0.28, 0.33, 0, 0.3, 0.1, 0.36, M.rust);
+      for (const s of [-1, 1]) { S.rod([0.05, 0.28, s * 0.47], [0.66, 0.2, s * 0.47], 0.04, M.gun); S.rod([0.2, 0.45, s * 0.2], [0.62, 0.3, s * 0.2], 0.022, M.metal); rivets(S, -0.4, 0.2, 0.37, s * 0.235); }
+      for (let i = -2; i <= 2; i++) { const z = i * 0.22; S.box(0.72 - Math.abs(i) * 0.012, 0.02, z, 0.09, 0.4, 0.23, M.ironD, { b: 0.015, ry: -i * 0.07 }); S.cone(0.8 - Math.abs(i) * 0.02, 0.17, z, 0.04, 0.16, M.metal, { rz: -Math.PI / 2 }); S.box(0.775 - Math.abs(i) * 0.015, 0.02, z, 0.02, 0.05, 0.22, M.metal, { b: 0 }); }
+      S.box(0.745, 0.33, 0, 0.012, 0.06, 0.9, M.yellow, { b: 0 });
+      a.muzzle = [0.85, 0.3];
+    },
+    u_dustraider(a) {
+      const S = a.body; wheels(S, [-0.34, 0.34], 0.3, 0.14, 0.12);
+      S.prism([[-0.46, -0.17], [0.16, -0.18], [0.52, -0.08], [0.52, 0.08], [0.16, 0.18], [-0.46, 0.17]], 0.14, 0.1, M.tan, { tx: 0.88 });
+      for (const s of [-1, 1]) { S.rod([0.14, 0.24, s * 0.17], [-0.02, 0.47, s * 0.14], 0.016, M.gun); S.rod([-0.02, 0.47, s * 0.14], [-0.36, 0.45, s * 0.14], 0.016, M.gun); S.rod([-0.36, 0.45, s * 0.14], [-0.44, 0.24, s * 0.17], 0.016, M.gun); S.box(-0.05, 0.2, s * 0.19, 0.4, 0.045, 0.012, M.team, { b: 0 }); S.cyl(-0.47, 0.23, s * 0.09, 0.055, 0.13, M.rust, { seg: 10 }); }
+      S.rod([-0.02, 0.47, -0.14], [-0.02, 0.47, 0.14], 0.014, M.gun); S.box(-0.14, 0.24, 0.07, 0.1, 0.16, 0.1, M.olive); S.ball(-0.14, 0.44, 0.07, 0.05, M.tan);
+      const T = a.part('turret', [-0.26, 0.48, 0]);
+      T.cyl(0, -0.04, 0, 0.05, 0.08, M.gun); T.box(0, 0.03, 0, 0.3, 0.11, 0.26, M.ironD);
+      for (const z of [-0.08, 0, 0.08]) for (const y of [0.06, 0.115]) { T.cyl(0.16, y, z, 0.022, 0.02, M.black, { axis: 'x' }); T.ball(0.17, y, z, 0.014, M.red); }
+      lights(S, 0.5, 0.21, 0.07); a.muzzle = [0.1, 0.55];
+    },
+    u_frost(a) {
+      const S = a.body; tracks(S, 1.0, 0.29, 0.19, 0.19);
+      S.prism([[-0.48, -0.22], [0.3, -0.23], [0.5, -0.11], [0.5, 0.11], [0.3, 0.23], [-0.48, 0.22]], 0.13, 0.17, M.frost, { tx: 0.88 });
+      for (const s of [-1, 1]) { S.cyl(-0.3, 0.37, s * 0.13, 0.095, 0.34, M.white, { axis: 'x', seg: 14 }); S.torus(-0.36, 0.37, s * 0.13, 0.097, 0.012, M.ironD, { ry: Math.PI / 2 }); S.torus(-0.23, 0.37, s * 0.13, 0.097, 0.012, M.ironD, { ry: Math.PI / 2 }); S.box(-0.02, 0.2, s * 0.355, 0.7, 0.05, 0.012, M.team, { b: 0 }); S.rod([-0.14, 0.38, s * 0.13], [0.14, 0.38, s * 0.06], 0.022, M.rubber); }
+      const T = a.part('turret', [0.14, 0.3, 0]);
+      T.cyl(0, 0, 0, 0.17, 0.12, M.frost, { seg: 10 }); T.box(-0.05, 0.11, 0, 0.14, 0.03, 0.2, M.team);
+      T.rod([0.1, 0.07, 0], [0.46, 0.07, 0], 0.05, M.ironD, { r2: 0.04, seg: 10 }); for (let i = 0; i < 4; i++) T.torus(0.2 + i * 0.065, 0.07, 0, 0.062, 0.01, M.ice, { ry: Math.PI / 2 }); T.cyl(0.49, 0.07, 0, 0.06, 0.06, M.metal, { axis: 'x' }); T.ball(0.525, 0.07, 0, 0.032, M.ice);
+      lights(S, 0.49, 0.2, 0.1); a.muzzle = [0.68, 0.37];
+    },
+  });
+
+  // ---------------------------------------------------------------- buildings
+  // Footprint centred on the origin; size in tiles.
+  function kit(S) {
+    const K = {
+      pad(w, d, faction) {
+        const base = faction === 'ember' ? M.ironD : faction === 'neutral' ? M.concD : M.steelD;
+        S.box(0, 0, 0, w - 0.06, 0.07, d - 0.06, M.concD, { b: 0.025 });
+        S.box(0, 0.06, 0, w - 0.22, 0.025, d - 0.22, base, { b: 0.008 });
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+          const x = sx * (w / 2 - 0.12), z = sz * (d / 2 - 0.12);
+          if (faction === 'neutral') continue;
+          S.box(x - sx * 0.07, 0.07, z, 0.17, 0.022, 0.045, M.teamD); S.box(x, 0.07, z - sz * 0.07, 0.045, 0.022, 0.17, M.teamD);
+        }
+      },
+      // block with plinth, roof cap and panel ribs
+      block(x, z, w, h, d, m, y) {
+        y = y == null ? 0.08 : y;
+        S.box(x, y, z, w + 0.06, 0.08, d + 0.06, M.concD);
+        S.box(x, y, z, w, h, d, m, { b: 0.045 });
+        S.box(x, y + h, z, w - 0.1, 0.035, d - 0.1, M.roof); for (let i = 1; i < w / 0.13; i++) S.box(x - w / 2 + i * 0.13, y + h + 0.032, z, 0.018, 0.012, d - 0.16, M.roof, { b: 0 });
+        const n = Math.max(2, Math.round(w / 0.32));
+        for (let i = 1; i < n; i++) S.box(x - w / 2 + i * w / n, y + 0.06, z + d / 2, 0.035, h - 0.12, 0.02, M.steelD, { b: 0 });
+      },
+      // lit windows along the front (+z) face
+      windows(x, y, z, n, gap, m, w, h) { for (let i = 0; i < n; i++) { const wx = x + (i - (n - 1) / 2) * gap; S.box(wx, y - 0.015, z, (w || 0.1) + 0.04, (h || 0.07) + 0.03, 0.025, M.black, { b: 0 }); S.box(wx, y, z + 0.012, w || 0.1, h || 0.07, 0.012, m, { b: 0 }); } },
+      hazard(x, y, z, w, depth) { const n = Math.max(2, Math.round(w / 0.11)); for (let i = 0; i < n; i++) S.box(x - w / 2 + (i + 0.5) * w / n, y, z, w / n, 0.022, depth || 0.09, i & 1 ? M.black : M.yellow, { b: 0 }); },
+      door(x, z, w, h, glow) {
+        S.box(x, 0.08, z, w + 0.12, h + 0.08, 0.07, M.gun); S.box(x, 0.08, z + 0.035, w, h, 0.02, M.black, { b: 0 });
+        for (let y = 0.13; y < h; y += 0.085) S.box(x, y, z + 0.05, w - 0.04, 0.035, 0.012, M.ironD, { b: 0 });
+        if (glow) S.box(x, 0.09, z + 0.06, w - 0.08, 0.035, 0.012, glow, { b: 0 });
+        K.hazard(x, h + 0.16, z + 0.03, w + 0.12, 0.05);
+      },
+      stack(x, z, r, h, m, y) {
+        y = y == null ? 0.08 : y;
+        S.cyl(x, y, z, r * 1.25, 0.14, M.concD); S.cyl(x, y, z, r, h, m, { r2: r * 0.82 });
+        for (const k of [0.45, 0.78]) S.torus(x, y + h * k, z, r * (1 - 0.18 * k) + 0.005, 0.018, M.gun, { rx: Math.PI / 2 });
+        S.cyl(x, y + h, z, r * 0.92, 0.07, M.gun); S.cyl(x, y + h + 0.071, z, r * 0.6, 0.005, M.black);
+      },
+      mast(x, y, z, h) {
+        for (const a of [-1, 1]) for (const b of [-1, 1]) S.rod([x + a * 0.1, y, z + b * 0.1], [x + a * 0.02, y + h, z + b * 0.02], 0.012, M.gun);
+        for (let i = 1; i < 5; i++) { const k = i / 5, r = 0.1 - 0.08 * k; for (const a of [-1, 1]) { S.rod([x - r, y + h * k, z + a * r], [x + r, y + h * k, z + a * r], 0.007, M.metal); S.rod([x + a * r, y + h * k, z - r], [x + a * r, y + h * k, z + r], 0.007, M.metal); } }
+        S.rod([x, y + h, z], [x, y + h + 0.22, z], 0.008, M.black); S.ball(x, y + h + 0.23, z, 0.028, M.redG);
+      },
+      flag(x, y, z, h) { S.rod([x, y, z], [x, y + h, z], 0.016, M.metal); S.ball(x, y + h, z, 0.025, M.brass); S.box(x + 0.17, y + h - 0.21, z, 0.32, 0.2, 0.012, M.team, { b: 0 }); },
+      bags(x, z, rx, rz, a0, a1, n) { for (let row = 0; row < 2; row++) for (let i = 0; i < n; i++) { const a = a0 + (a1 - a0) * (i + 0.5 + row * 0.5) / n; if (row && i === n - 1) continue; S.ball(x + Math.cos(a) * rx, 0.12 + row * 0.085, z + Math.sin(a) * rz, 0.1, row ? M.tan : mat('#8a7850', 0.95, 0), { sy: 0.55, sx: 0.75, ry: -a, seg: 8, rows: 5 }); } },
+      vents(x, y, z, n) { for (let i = 0; i < n; i++) { S.box(x + i * 0.17, y, z, 0.13, 0.07, 0.19, M.metal); S.box(x + i * 0.17, y + 0.07, z, 0.1, 0.012, 0.14, M.black, { b: 0 }); } },
+      pipe(a, b, r, m) { S.rod(a, b, r, m || M.ironD, { seg: 10 }); S.ball(a[0], a[1], a[2], r * 1.25, M.gun, { seg: 8, rows: 6 }); S.ball(b[0], b[1], b[2], r * 1.25, M.gun, { seg: 8, rows: 6 }); },
+      barrels(x, z, n) { for (let i = 0; i < n; i++) { const bx = x + (i % 3) * 0.14, bz = z + ((i / 3) | 0) * 0.14; S.cyl(bx, 0.08, bz, 0.06, 0.17, i & 1 ? M.olive : M.rust, { seg: 10 }); S.torus(bx, 0.17, bz, 0.062, 0.008, M.gun, { rx: Math.PI / 2, n: 12, seg: 5 }); } },
+      crates(x, z, n, seed) { for (let i = 0; i < n; i++) S.box(x + hash(i, seed) * 0.3, 0.08, z + hash(i, seed, 2) * 0.22, 0.13, 0.09 + hash(i, seed, 3) * 0.06, 0.13, i & 1 ? M.olive : M.wood, { ry: hash(i, seed, 4) }); },
+      pipeRing(x, y, z, r, m) { S.torus(x, y, z, r, 0.022, m, { rx: Math.PI / 2 }); },
+      helipad(x, y, z, r) { S.cyl(x, y, z, r, 0.035, M.gun, { seg: 24 }); S.torus(x, y + 0.04, z, r * 0.82, 0.016, M.yellow, { rx: Math.PI / 2 }); for (const s of [-1, 1]) S.box(x + s * r * 0.28, y + 0.036, z, 0.05, 0.008, r * 0.8, M.team, { b: 0 }); S.box(x, y + 0.036, z, r * 0.56, 0.008, 0.05, M.team, { b: 0 }); },
+      teeth(x, y, z, n, w, h, d, m) { for (let i = 0; i < n; i++) { const x0 = x - n * w / 2 + i * w; S.prism([[x0, z - d / 2], [x0 + w, z - d / 2], [x0 + w, z + d / 2], [x0, z + d / 2]], y, h, m, { tx: 0.12, tz: 1, dx: -w * 0.42 }); S.box(x0 + 0.04, y + 0.03, z, 0.015, h * 0.55, d * 0.8, M.cyan, { b: 0 }); } },
+    };
+    return K;
+  }
+  const spire = (S, x, y, z, r, h, m) => { S.cyl(x, y, z, r, h, m, { r2: r * 0.55, seg: 8 }); };
+
+  const BUILD = {
+    m_hq(a, S, K) {
+      K.block(0, 0.1, 2.5, 0.55, 2.1, M.steel);
+      S.prism([[-0.9, -0.85], [0.6, -0.85], [0.95, -0.2], [0.95, 0.35], [-0.9, 0.35]], 0.66, 0.5, M.steelL, { tx: 0.8 });
+      S.box(-0.1, 1.16, -0.25, 0.9, 0.26, 0.7, M.steelD, { b: 0.08 }); S.box(-0.1, 1.24, 0.105, 0.78, 0.09, 0.02, M.cyan, { b: 0 });
+      S.box(0, 0.64, 1.16, 2.52, 0.08, 0.04, M.team);
+      K.door(-0.15, 1.15, 0.6, 0.36, M.cyan); K.windows(-0.88, 0.32, 1.16, 3, 0.16, M.cyan); K.windows(0.75, 0.32, 1.16, 3, 0.16, M.cyan);
+      K.helipad(0.82, 0.67, 0.52, 0.4); K.mast(-0.95, 0.66, 0.55, 1.1); K.flag(1.2, 0.08, 1.2, 1.0); K.vents(-0.45, 1.43, -0.45, 3);
+      for (const x of [-1.15, 1.15]) { S.box(x, 0.08, -0.85, 0.3, 0.95, 0.4, M.steelD, { b: 0.07 }); S.box(x, 1.02, -0.85, 0.34, 0.07, 0.44, M.team); S.box(x, 0.75, -0.64, 0.14, 0.05, 0.02, M.cyan, { b: 0 }); }
+      const D = a.part('spin', [0.55, 1.55, -0.4], { speed: 1.1 }); D.cyl(0, -0.4, 0, 0.035, 0.4, M.gun); D.ball(0, 0.05, 0, 0.3, M.steelL, { half: true, rz: 2.0, sy: 0.35 }); D.rod([0, 0.02, 0], [0.24, 0.16, 0], 0.012, M.black); D.ball(0.24, 0.16, 0, 0.03, M.cyan);
+    },
+    e_hq(a, S, K) {
+      K.block(0, 0.1, 2.55, 0.65, 2.15, M.conc);
+      for (const x of [-0.98, 0.98]) { S.box(x, 0.73, -0.6, 0.6, 0.75, 0.62, M.ironD, { b: 0.08 }); S.prism([[x - 0.35, -0.95], [x + 0.35, -0.95], [x + 0.35, -0.25], [x - 0.35, -0.25]], 1.48, 0.22, M.rust, { tx: 0.55 }); K.windows(x, 1.2, -0.285, 2, 0.18, M.orange, 0.07, 0.1); }
+      S.box(0, 0.73, -0.35, 1.0, 0.7, 0.8, M.rust, { b: 0.1 });
+      S.prism([[-0.56, -0.8], [0.56, -0.8], [0.56, 0.1], [-0.56, 0.1]], 1.43, 0.45, M.ironD, { tx: 0.08 });
+      K.windows(0, 1.12, 0.06, 4, 0.2, M.orange, 0.08, 0.12);
+      S.box(0, 0.74, 1.19, 2.57, 0.09, 0.04, M.team); rivets(S, -1.15, 1.15, 0.52, 1.19, 0.16);
+      K.door(0, 1.18, 0.7, 0.42, M.orange);
+      S.ball(0, 0.92, 0.12, 0.2, M.team, { sz: 0.25, sy: 1.1, seg: 6, rows: 4 }); S.ball(0, 0.92, 0.17, 0.09, M.black, { sz: 0.3, seg: 6, rows: 4 });
+      K.stack(-1.05, 0.55, 0.13, 1.1, M.ironD, 0.5); K.flag(0.95, 1.7, -0.6, 0.55); K.flag(-0.95, 1.7, -0.6, 0.55);
+      K.bags(-0.85, 1.2, 0.35, 0.16, 0.2, 2.95, 5); K.bags(0.85, 1.2, 0.35, 0.16, 0.2, 2.95, 5); K.crates(0.75, 0.2, 4, 5);
+    },
+    m_power(a, S, K) {
+      for (const x of [-0.46, 0.46]) {
+        S.cyl(x, 0.08, -0.12, 0.42, 0.12, M.concD, { seg: 20 }); S.cyl(x, 0.2, -0.12, 0.38, 0.55, M.steel, { r2: 0.32, seg: 20 });
+        K.pipeRing(x, 0.45, -0.12, 0.37, M.cyan); K.pipeRing(x, 0.62, -0.12, 0.345, M.team);
+        S.cyl(x, 0.75, -0.12, 0.34, 0.06, M.gun, { seg: 20 }); S.torus(x, 0.82, -0.12, 0.28, 0.035, M.steelL, { rx: Math.PI / 2 });
+        const F = a.part('spin', [x, 0.83, -0.12], { speed: 6 }); for (let i = 0; i < 4; i++) F.box(Math.cos(i * TAU / 4) * 0.13, 0, -Math.sin(i * TAU / 4) * 0.13, 0.24, 0.015, 0.07, M.steelL, { ry: i * TAU / 4, b: 0 }); F.cyl(0, -0.02, 0, 0.05, 0.07, M.metal);
+      }
+      K.block(0, 0.6, 0.8, 0.28, 0.45, M.steelD); K.windows(0, 0.2, 0.83, 3, 0.18, M.cyan);
+      K.pipe([-0.46, 0.86, -0.3], [0.46, 0.86, -0.3], 0.055, M.steelD); K.hazard(0, 0.085, 0.88, 1.6);
+    },
+    e_power(a, S, K) {
+      K.block(-0.05, 0.3, 1.5, 0.45, 0.95, M.ironD);
+      K.stack(-0.55, -0.4, 0.21, 1.25, M.rust); K.stack(-0.02, -0.5, 0.21, 1.45, M.rust);
+      S.cyl(0.55, 0.08, -0.3, 0.34, 0.45, M.iron); S.ball(0.55, 0.53, -0.3, 0.34, M.ironD, { half: true, sy: 0.75 }); K.pipeRing(0.55, 0.45, -0.3, 0.36, M.team);
+      K.door(-0.3, 0.78, 0.45, 0.28, M.orange); K.windows(0.35, 0.27, 0.78, 3, 0.15, M.orange, 0.09, 0.09);
+      K.pipe([-0.55, 0.62, -0.18], [0.55, 0.62, -0.02], 0.06, M.copper); K.barrels(0.45, 0.65, 4); K.hazard(0, 0.085, 0.9, 1.6); K.vents(-0.55, 0.56, 0.3, 4);
+    },
+    m_refinery(a, S, K) {
+      K.block(-0.55, -0.55, 1.5, 0.65, 1.45, M.steel);
+      for (const x of [-0.92, -0.35]) { S.cyl(x, 0.74, -0.75, 0.22, 0.45, M.steelD); S.ball(x, 1.19, -0.75, 0.22, M.steelL, { half: true, sy: 0.6 }); K.pipeRing(x, 1.05, -0.75, 0.23, M.team); }
+      S.cyl(0.78, 0.08, -0.65, 0.55, 0.85, M.steelL, { seg: 24 }); S.ball(0.78, 0.93, -0.65, 0.55, M.steel, { half: true, sy: 0.6, seg: 24 }); K.pipeRing(0.78, 0.55, -0.65, 0.56, M.team); K.pipeRing(0.78, 0.28, -0.65, 0.56, M.gun);
+      S.ball(0.78, 1.27, -0.65, 0.06, M.cyan);
+      K.pipe([0.15, 0.6, -0.65], [0.35, 0.6, -0.65], 0.09); K.pipe([-0.6, 0.82, -0.2], [0.55, 0.95, -0.4], 0.05, M.steelD);
+      S.box(0.35, 0.08, 0.8, 1.7, 0.035, 1.0, M.gun); K.hazard(0.35, 0.12, 0.33, 1.7); K.hazard(0.35, 0.12, 1.28, 1.7);
+      for (let i = 0; i < 16; i++) S.ico(0.3 + hash(i, 61) * 1.0, 0.13 + hash(i, 62) * 0.06, 0.55 + hash(i, 63) * 0.55, 0.07 + hash(i, 64) * 0.05, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
+      K.windows(-0.85, 0.4, 0.19, 3, 0.17, M.cyan); K.door(-0.18, 0.18, 0.36, 0.3, M.cyan); K.vents(-0.95, 0.77, 0, 4);
+    },
+    e_refinery(a, S, K) {
+      K.block(-0.45, -0.45, 1.7, 0.75, 1.35, M.rust);
+      K.teeth(-0.45, 0.86, -0.45, 3, 0.52, 0.34, 1.2, M.ironD);
+      K.stack(-1.15, -1.0, 0.16, 1.7, M.ironD); K.stack(-0.7, -1.12, 0.12, 1.35, M.ironD);
+      S.cyl(0.9, 0.08, -0.55, 0.46, 0.75, M.ironD, { seg: 20 }); S.ball(0.9, 0.83, -0.55, 0.46, M.iron, { half: true, sy: 0.5 }); K.pipeRing(0.9, 0.3, -0.55, 0.47, M.copper); K.pipeRing(0.9, 0.62, -0.55, 0.47, M.team);
+      K.pipe([0.35, 0.55, -0.5], [0.55, 0.55, -0.5], 0.1, M.copper);
+      K.door(-0.55, 0.23, 0.6, 0.4, M.orange); S.box(0.05, 0.86, 0.23, 0.6, 0.08, 0.04, M.team);
+      S.box(0.35, 0.08, 0.82, 1.7, 0.035, 0.98, M.ironD); K.hazard(0.35, 0.12, 1.3, 1.7);
+      for (let i = 0; i < 16; i++) S.ico(0.3 + hash(i, 71) * 1.0, 0.13 + hash(i, 72) * 0.06, 0.56 + hash(i, 73) * 0.55, 0.07 + hash(i, 74) * 0.05, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
+      K.barrels(-1.2, 0.8, 5);
+    },
+    m_barracks(a, S, K) {
+      K.block(0, -0.1, 1.55, 0.45, 1.15, M.steel);
+      S.prism([[-0.8, -0.7], [0.8, -0.7], [0.8, 0.5], [-0.8, 0.5]], 0.53, 0.3, M.steelD, { tx: 0.85, tz: 0.35 });
+      S.box(0, 0.82, -0.1, 1.3, 0.04, 0.09, M.steelL); for (const x of [-0.45, 0, 0.45]) S.box(x, 0.56, -0.1, 0.07, 0.27, 0.92, M.team);
+      K.door(0, 0.48, 0.34, 0.32, M.cyan); K.windows(-0.5, 0.27, 0.49, 2, 0.18, M.cyan); K.windows(0.5, 0.27, 0.49, 2, 0.18, M.cyan);
+      K.mast(0.6, 0.7, -0.45, 0.6); K.bags(-0.5, 0.68, 0.28, 0.15, 0.25, 2.9, 4); K.bags(0.5, 0.68, 0.28, 0.15, 0.25, 2.9, 4); K.flag(-0.82, 0.08, 0.7, 0.85); K.crates(-0.85, -0.85, 4, 2);
+    },
+    e_barracks(a, S, K) {
+      K.block(0, -0.1, 1.5, 0.42, 1.1, M.wood);
+      S.prism([[-0.85, -0.75], [0.85, -0.75], [0.85, 0.55], [-0.85, 0.55]], 0.5, 0.48, M.olive, { tx: 0.95, tz: 0.04 });
+      for (let x = -0.7; x <= 0.71; x += 0.35) { S.rod([x, 0.5, 0.57], [x, 1.0, -0.1], 0.018, M.ironD); S.rod([x, 0.5, -0.77], [x, 1.0, -0.1], 0.018, M.ironD); }
+      K.door(0, 0.46, 0.34, 0.32, M.orange); K.windows(-0.48, 0.25, 0.46, 2, 0.17, M.orange); K.windows(0.48, 0.25, 0.46, 2, 0.17, M.orange);
+      S.box(0, 0.56, 0.5, 0.34, 0.24, 0.03, M.team); K.stack(0.55, -0.35, 0.08, 0.6, M.ironD, 0.55);
+      K.flag(-0.8, 0.08, 0.65, 1.15); K.bags(0.5, 0.66, 0.32, 0.18, 0.2, 2.9, 5); K.bags(-0.45, 0.66, 0.28, 0.16, 0.2, 2.9, 4); K.barrels(-0.9, -0.9, 3);
+    },
+    m_factory(a, S, K) {
+      K.block(0, -0.4, 2.65, 0.85, 1.75, M.steel);
+      S.prism([[-1.35, -1.3], [1.35, -1.3], [1.35, 0.5], [-1.35, 0.5]], 0.93, 0.28, M.steelD, { tx: 0.88, tz: 0.78 });
+      for (const x of [-0.75, -0.25, 0.25, 0.75]) { S.box(x, 1.22, -0.4, 0.3, 0.04, 1.05, M.steelL); S.box(x, 1.26, -0.4, 0.09, 0.012, 0.9, M.cyan, { b: 0 }); }
+      K.door(0, 0.49, 1.2, 0.68, M.cyan);
+      for (const s of [-1, 1]) { S.box(s * 1.05, 0.08, 0.55, 0.45, 0.9, 0.3, M.steelD, { b: 0.07 }); S.box(s * 1.05, 0.72, 0.71, 0.4, 0.1, 0.02, M.team, { b: 0 }); K.windows(s * 1.05, 0.4, 0.71, 2, 0.16, M.cyan); S.ball(s * 0.74, 0.86, 0.55, 0.05, M.orange); }
+      S.box(0, 0.085, 0.98, 1.3, 0.02, 0.85, M.gun); K.hazard(-0.7, 0.11, 0.98, 0.1, 0.85); K.hazard(0.7, 0.11, 0.98, 0.1, 0.85);
+      K.stack(1.15, -1.1, 0.14, 0.55, M.steelD, 0.9); K.mast(-1.15, 0.95, -1.05, 0.7); K.vents(0.15, 1.23, -1.05, 4); K.crates(1.0, 0.95, 5, 7);
+    },
+    e_factory(a, S, K) {
+      K.block(0, -0.35, 2.68, 0.8, 1.75, M.ironD);
+      K.teeth(0, 0.9, -0.35, 4, 0.64, 0.42, 1.65, M.iron);
+      K.stack(-1.1, -1.15, 0.22, 1.9, M.rust); K.stack(-0.55, -1.2, 0.18, 1.55, M.rust);
+      K.door(0, 0.54, 1.3, 0.66, M.orange);
+      for (const s of [-1, 1]) { S.box(s * 1.08, 0.08, 0.58, 0.44, 0.82, 0.3, M.iron, { b: 0.07 }); S.box(s * 1.08, 0.66, 0.74, 0.4, 0.12, 0.02, M.team, { b: 0 }); rivets(S, s * 1.08 - 0.17, s * 1.08 + 0.17, 0.5, 0.74, 0.085); K.windows(s * 1.08, 0.3, 0.73, 2, 0.16, M.orange); }
+      S.rod([1.15, 0.9, -0.1], [1.15, 1.85, -0.1], 0.055, M.yellow); S.rod([1.15, 1.85, -0.1], [0.4, 1.7, 0.25], 0.045, M.yellow); S.rod([0.45, 1.7, 0.23], [0.45, 1.32, 0.23], 0.008, M.black); S.box(0.45, 1.22, 0.23, 0.18, 0.1, 0.18, M.ironD);
+      S.box(0, 0.085, 1.0, 1.4, 0.02, 0.8, M.ironD); K.hazard(0, 0.085, 1.36, 2.5); K.barrels(-1.3, 0.9, 6);
+    },
+    m_radar(a, S, K) {
+      K.block(0, 0.05, 1.6, 0.4, 1.4, M.steel);
+      K.helipad(-0.42, 0.52, -0.3, 0.33); K.helipad(0.42, 0.52, -0.3, 0.33); K.helipad(-0.42, 0.52, 0.42, 0.33); K.helipad(0.42, 0.52, 0.42, 0.33);
+      S.box(0, 0.5, 0.08, 0.24, 0.6, 0.24, M.steelD, { b: 0.06 }); S.box(0, 1.1, 0.08, 0.36, 0.14, 0.34, M.steelL, { b: 0.05 }); S.box(0, 1.14, 0.255, 0.3, 0.06, 0.012, M.cyan, { b: 0 });
+      K.windows(-0.4, 0.25, 0.76, 3, 0.16, M.cyan); K.door(0.4, 0.75, 0.26, 0.24, M.cyan); S.box(0, 0.42, 0.76, 1.62, 0.055, 0.03, M.team);
+      const D = a.part('spin', [0, 1.5, 0.08], { speed: 1.6 }); D.cyl(0, -0.26, 0, 0.04, 0.26, M.gun); D.ball(0, 0.02, 0, 0.42, M.steelL, { half: true, rz: 1.85, sy: 0.32, seg: 20 }); D.torus(-0.04, 0.04, 0, 0.4, 0.016, M.team, { ry: Math.PI / 2, rz: 0.28 }); D.rod([0, 0, 0], [0.34, 0.14, 0], 0.014, M.black); D.ball(0.34, 0.14, 0, 0.045, M.cyan);
+    },
+    e_radar(a, S, K) {
+      K.block(0, 0.1, 1.55, 0.45, 1.35, M.conc);
+      S.box(-0.4, 0.53, -0.25, 0.55, 0.38, 0.5, M.ironD, { b: 0.07 }); K.mast(-0.4, 0.9, -0.25, 1.0);
+      K.windows(-0.4, 0.28, 0.79, 3, 0.16, M.orange); K.door(0.4, 0.78, 0.28, 0.27, M.orange); S.box(0, 0.46, 0.79, 1.57, 0.06, 0.03, M.team);
+      for (const s of [-1, 1]) S.rod([0.35 + s * 0.3, 0.53, 0.05], [0.35 + s * 0.06, 1.2, 0.05], 0.045, M.gun);
+      K.barrels(0.45, -0.6, 4); K.bags(-0.5, 0.92, 0.28, 0.14, 0.3, 2.85, 4);
+      const D = a.part('spin', [0.35, 1.4, 0.05], { speed: 1.1 }); D.cyl(0, -0.2, 0, 0.05, 0.2, M.gun); D.box(0, 0, 0, 0.07, 0.42, 0.95, M.ironD, { b: 0.02 }); for (let i = -4; i <= 4; i++) D.box(0.045, 0.02, i * 0.1, 0.02, 0.38, 0.022, M.tan, { b: 0 }); D.box(-0.05, 0.16, 0, 0.02, 0.09, 0.96, M.team); D.rod([0, 0.21, 0], [0.3, 0.21, 0], 0.014, M.black); D.ball(0.3, 0.21, 0, 0.035, M.redG);
+    },
+    m_tech(a, S, K) {
+      K.block(0, 0, 2.65, 0.45, 1.65, M.steel);
+      S.cyl(-0.7, 0.53, -0.1, 0.6, 0.2, M.steelD, { seg: 24 }); S.ball(-0.7, 0.72, -0.1, 0.56, M.steelL, { half: true, seg: 26, rows: 14 });
+      for (let i = 0; i < 4; i++) S.torus(-0.7, 0.72, -0.1, 0.562, 0.012, M.cyan, { ry: i * Math.PI / 4, arc: Math.PI, n: 24 });
+      K.pipeRing(-0.7, 0.75, -0.1, 0.57, M.team);
+      S.box(0.65, 0.53, -0.2, 0.9, 0.85, 0.8, M.steelD, { b: 0.1 }); for (let i = 0; i < 3; i++) S.box(0.65, 0.68 + i * 0.21, 0.205, 0.75, 0.07, 0.02, M.cyan, { b: 0 }); S.box(0.65, 1.38, -0.2, 0.94, 0.07, 0.84, M.team);
+      K.door(0.15, 0.83, 0.4, 0.3, M.cyan); K.windows(-0.85, 0.27, 0.83, 3, 0.18, M.cyan); K.windows(0.92, 0.27, 0.83, 3, 0.18, M.cyan);
+      K.mast(1.0, 1.45, -0.45, 0.65); for (const z of [-0.55, 0.45]) { S.cyl(0.05, 0.53, z, 0.1, 0.55, M.glass); K.pipeRing(0.05, 1.08, z, 0.11, M.metal); S.ball(0.05, 1.12, z, 0.07, M.cyan); }
+    },
+    e_tech(a, S, K) {
+      K.block(0, 0, 2.68, 0.55, 1.65, M.conc);
+      S.box(-0.7, 0.63, -0.2, 0.95, 0.55, 0.85, M.ironD, { b: 0.09 }); S.ball(-0.7, 1.18, -0.2, 0.44, M.rust, { half: true, sy: 0.85 });
+      S.cyl(-0.7, 1.5, -0.2, 0.04, 0.6, M.gun); for (let i = 0; i < 3; i++) S.torus(-0.7, 1.65 + i * 0.14, -0.2, 0.2 - i * 0.03, 0.028, M.copper, { rx: Math.PI / 2 }); S.ball(-0.7, 2.14, -0.2, 0.11, M.cyan);
+      for (const x of [0.45, 1.0]) { S.cyl(x, 0.63, -0.3, 0.24, 0.65, M.olive); S.cyl(x, 1.28, -0.3, 0.2, 0.06, M.green); K.pipeRing(x, 1.3, -0.3, 0.23, M.gun); K.pipeRing(x, 0.95, -0.3, 0.25, M.team); }
+      K.pipe([0.45, 0.98, -0.05], [1.0, 0.98, -0.05], 0.055, M.copper); K.pipe([-0.2, 0.85, -0.2], [0.45, 0.85, -0.3], 0.07);
+      K.door(0.15, 0.83, 0.4, 0.34, M.orange); K.windows(-0.85, 0.32, 0.83, 3, 0.18, M.orange); K.windows(0.95, 0.32, 0.83, 3, 0.18, M.orange);
+      S.box(0, 0.56, 0.83, 2.7, 0.07, 0.03, M.team); K.hazard(-0.85, 0.085, 0.93, 0.8); K.barrels(0.75, 0.3, 5);
+    },
+    m_depot(a, S, K) {
+      S.box(0, 0.08, 0, 2.1, 0.05, 2.1, M.gun); K.hazard(0, 0.13, -1.0, 2.1); K.hazard(0, 0.13, 1.0, 2.1);
+      for (const x of [-0.45, 0.45]) S.box(x, 0.13, 0, 0.18, 0.025, 1.8, M.black); for (let z = -0.8; z <= 0.81; z += 0.2) S.box(0, 0.13, z, 0.6, 0.012, 0.035, M.metal, { b: 0 });
+      S.box(0, 0.14, 0, 0.7, 0.008, 0.1, M.team, { b: 0 });
+      for (const [x, z] of [[-1.15, -1.05], [1.15, -1.05], [-1.15, 1.05], [1.15, 1.05]]) { S.box(x, 0.08, z, 0.2, 0.65, 0.2, M.steel); S.box(x, 0.72, z, 0.25, 0.05, 0.25, M.team); S.ball(x, 0.82, z, 0.05, M.orange); }
+      S.box(0, 0.08, -1.18, 2.1, 0.4, 0.3, M.steelD); K.windows(0, 0.28, -1.02, 5, 0.3, M.cyan);
+      for (const x of [-1.15, 1.15]) S.box(x, 0.75, -0.3, 0.09, 0.45, 0.09, M.steelD);
+      S.box(0, 1.16, -0.3, 2.4, 0.11, 0.14, M.steelL); S.box(0.2, 1.05, -0.3, 0.24, 0.12, 0.2, M.yellow); S.rod([0.2, 1.05, -0.3], [0.2, 0.6, -0.3], 0.012, M.black); S.box(0.2, 0.52, -0.3, 0.16, 0.08, 0.1, M.metal); K.crates(-1.3, 0.2, 5, 11);
+    },
+    e_depot(a, S, K) {
+      S.cyl(0, 0.08, 0.05, 1.05, 0.05, M.ironD, { seg: 24 }); S.torus(0, 0.135, 0.05, 0.85, 0.022, M.yellow, { rx: Math.PI / 2 }); S.cyl(0, 0.13, 0.05, 0.3, 0.012, M.team, { seg: 8 });
+      for (let i = 0; i < 12; i++) S.box(Math.cos(i * TAU / 12) * 0.6, 0.13, 0.05 + Math.sin(i * TAU / 12) * 0.6, 0.45, 0.015, 0.04, M.gun, { ry: -i * TAU / 12, b: 0 });
+      K.hazard(0, 0.085, 1.33, 2.6);
+      S.box(0.95, 0.08, -1.0, 0.8, 0.55, 0.6, M.rust, { b: 0.08 }); K.windows(0.95, 0.35, -0.69, 3, 0.2, M.orange); S.box(0.95, 0.63, -1.0, 0.84, 0.05, 0.64, M.team);
+      S.rod([-1.1, 0.08, -0.6], [-1.1, 1.35, -0.6], 0.09, M.yellow, { seg: 8 }); S.rod([-1.1, 1.3, -0.6], [0.05, 1.5, -0.1], 0.065, M.yellow); S.rod([0.05, 1.5, -0.1], [0.05, 0.75, -0.1], 0.012, M.black); S.torus(0.05, 0.68, -0.1, 0.09, 0.028, M.metal, { arc: 4.8 });
+      K.barrels(-1.3, 0.9, 6); K.crates(0.9, 0.95, 5, 13);
+    },
+    m_shipyard(a, S, K) {
+      S.box(0, -0.3, -1.0, 2.8, 0.55, 0.9, M.conc); for (const x of [-1.15, 1.15]) S.box(x, -0.3, 0.4, 0.45, 0.5, 2.0, M.conc);
+      K.hazard(0, 0.26, -0.58, 1.8); for (const x of [-1.15, 1.15]) S.box(x, 0.2, 0.4, 0.47, 0.035, 0.3, M.team);
+      K.block(-0.65, -1.08, 1.1, 0.55, 0.6, M.steel, 0.25); K.windows(-0.65, 0.55, -0.77, 5, 0.18, M.cyan); S.box(-0.65, 0.82, -1.08, 0.7, 0.04, 0.4, M.team);
+      for (const x of [0.35, 1.2]) S.box(x, 0.25, -0.9, 0.16, 1.1, 0.16, M.steelD); S.box(0.75, 1.3, -0.9, 1.2, 0.14, 0.2, M.steelL); S.rod([0.75, 1.3, -0.9], [0.75, 0.6, -0.9], 0.012, M.black); S.box(0.75, 0.52, -0.9, 0.2, 0.08, 0.14, M.yellow);
+      for (const z of [-0.2, 0.45, 1.1]) for (const x of [-0.94, 0.94]) S.ball(x, 0.25, z, 0.045, M.orange);
+      K.mast(-1.2, 0.25, -0.4, 0.55); K.crates(1.0, 0.1, 4, 17);
+    },
+    e_shipyard(a, S, K) {
+      S.box(0, -0.3, -1.0, 2.8, 0.6, 0.92, M.concD); for (const x of [-1.13, 1.13]) S.box(x, -0.3, 0.4, 0.5, 0.55, 2.0, M.concD);
+      for (let z = -0.4; z <= 1.3; z += 0.28) for (const x of [-1.13, 1.13]) S.box(x, 0.25, z, 0.52, 0.03, 0.09, M.ironD);
+      K.block(-0.62, -1.05, 1.15, 0.65, 0.65, M.rust, 0.3); K.teeth(-0.62, 1.02, -1.05, 2, 0.55, 0.28, 0.6, M.ironD); K.door(-0.62, -0.72, 0.4, 0.6, M.orange);
+      S.rod([0.9, 0.3, -1.0], [0.9, 1.6, -1.0], 0.085, M.yellow, { seg: 8 }); S.rod([0.9, 1.55, -1.0], [0.05, 1.45, -0.4], 0.06, M.yellow); S.rod([0.05, 1.45, -0.4], [0.05, 0.5, -0.4], 0.012, M.black); S.box(0.05, 0.4, -0.4, 0.2, 0.1, 0.16, M.ironD);
+      K.stack(0.4, -1.2, 0.13, 0.9, M.ironD, 0.3); K.flag(1.15, 0.25, -0.4, 1.0); S.box(1.13, 0.26, 0.9, 0.52, 0.04, 0.2, M.team); S.box(-1.13, 0.26, 0.9, 0.52, 0.04, 0.2, M.team);
+      for (const z of [-0.3, 0.55, 1.35]) for (const x of [-0.9, 0.9]) S.ball(x, 0.28, z, 0.045, M.redG);
+    },
+    m_turret(a, S, K) {
+      S.cyl(0, 0.06, 0, 0.44, 0.17, M.conc, { r2: 0.37, seg: 10 }); S.cyl(0, 0.23, 0, 0.3, 0.09, M.steelD, { seg: 16 });
+      const T = a.part('turret', [0, 0.32, 0]); T.prism([[-0.25, -0.22], [0.1, -0.24], [0.27, -0.09], [0.27, 0.09], [0.1, 0.24], [-0.25, 0.22]], 0, 0.22, M.steelL, { tx: 0.75 }); T.box(-0.14, 0.21, 0, 0.09, 0.025, 0.34, M.team); T.box(0.06, 0.22, -0.08, 0.09, 0.06, 0.08, M.gun); T.box(0.108, 0.235, -0.08, 0.008, 0.03, 0.05, M.cyan, { b: 0 });
+      for (const s of [-1, 1]) gun(T, 0.22, 0.11, s * 0.085, 0.36, 0.028, M.metal);
+      a.muzzle = [0.6, 0.43];
+    },
+    e_turret(a, S, K) {
+      S.cyl(0, 0.04, 0, 0.45, 0.06, M.concD, { seg: 12 }); K.bags(0, 0, 0.37, 0.37, 0, TAU, 12); S.cyl(0, 0.08, 0, 0.17, 0.22, M.ironD, { seg: 8 });
+      const T = a.part('turret', [0, 0.3, 0]); T.box(-0.02, 0, 0, 0.24, 0.14, 0.18, M.iron); T.box(0.11, -0.02, 0, 0.045, 0.3, 0.42, M.ironL); T.box(0.137, 0.2, 0, 0.012, 0.05, 0.4, M.team); gun(T, 0.14, 0.09, 0, 0.38, 0.036); T.box(-0.03, 0.02, 0.15, 0.14, 0.11, 0.1, M.olive); rivets(T, 0.14, 0.14, 0.06, 0.16);
+      a.muzzle = [0.55, 0.39];
+    },
+    m_aa(a, S, K) {
+      S.box(0, 0.06, 0, 0.82, 0.2, 0.82, M.conc, { b: 0.07 }); K.hazard(0, 0.14, 0.42, 0.7, 0.012); S.cyl(0, 0.26, 0, 0.17, 0.35, M.steel);
+      const T = a.part('turret', [0, 0.6, 0]); T.box(0, -0.03, 0, 0.18, 0.16, 0.34, M.steelD);
+      for (const s of [-1, 1]) { T.box(0, 0.02, s * 0.3, 0.42, 0.22, 0.24, M.steelL, { rz: 0.42, b: 0.045 }); T.box(-0.1, 0.19, s * 0.3, 0.1, 0.03, 0.25, M.team, { rz: 0.42 }); for (const q of [-0.055, 0.055]) for (const y of [0.09, 0.18]) { T.rod([0.14, y, s * 0.3 + q], [0.27, y + 0.058, s * 0.3 + q], 0.03, M.white); T.ball(0.27, y + 0.058, s * 0.3 + q, 0.03, M.red, { seg: 8, rows: 6 }); } }
+      T.ball(0.1, 0.2, 0, 0.055, M.glass);
+      a.muzzle = [0.28, 0.77];
+    },
+    e_aa(a, S, K) {
+      S.box(0, 0.06, 0, 0.84, 0.17, 0.84, M.ironD, { b: 0.06 }); for (const x of [-0.33, 0.33]) for (const z of [-0.33, 0.33]) S.ball(x, 0.24, z, 0.04, M.brass); S.cyl(0, 0.23, 0, 0.26, 0.24, M.rust, { seg: 10 });
+      const T = a.part('turret', [0, 0.47, 0]); T.box(-0.08, 0, 0, 0.36, 0.28, 0.42, M.iron, { b: 0.07 }); T.box(-0.18, 0.27, 0, 0.1, 0.03, 0.43, M.team);
+      for (const s of [-0.13, 0, 0.13]) { const y = s ? 0.1 : 0.19; T.rod([0.05, y, s], [0.45, y + 0.25, s], 0.03, M.gun); T.rod([0.4, y + 0.219, s], [0.5, y + 0.281, s], 0.045, M.ironD); }
+      T.ball(-0.1, 0.18, 0.26, 0.09, M.ironD);
+      a.muzzle = [0.48, 0.88];
+    },
+    m_prism(a, S, K) {
+      S.cyl(0, 0.06, 0, 0.43, 0.2, M.conc, { r2: 0.34, seg: 8 }); spire(S, 0, 0.26, 0, 0.23, 0.9, M.steel);
+      for (let i = 0; i < 3; i++) K.pipeRing(0, 0.45 + i * 0.24, 0, 0.215 - i * 0.026, M.cyan);
+      for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + 0.78, c = Math.cos(an), s = Math.sin(an); S.rod([c * 0.36, 0.2, s * 0.36], [c * 0.17, 0.85, s * 0.17], 0.035, M.steelD); S.rod([c * 0.12, 1.12, s * 0.12], [c * 0.25, 1.38, s * 0.25], 0.035, M.steelL); S.rod([c * 0.25, 1.38, s * 0.25], [c * 0.13, 1.65, s * 0.13], 0.024, M.steelL); }
+      K.pipeRing(0, 1.14, 0, 0.15, M.team);
+      const D = a.part('spin', [0, 1.46, 0], { speed: 1.4 }); D.ico(0, 0, 0, 0.19, M.cyan, { sy: 1.4 });
+      a.muzzle = [0, 1.46];
+    },
+    e_tesla(a, S, K) {
+      S.box(0, 0.06, 0, 0.78, 0.18, 0.78, M.ironD, { b: 0.07 }); K.hazard(0, 0.13, 0.4, 0.66, 0.012); S.cyl(0, 0.24, 0, 0.27, 0.18, M.rust, { seg: 10 }); K.pipeRing(0, 0.34, 0, 0.285, M.team);
+      S.cyl(0, 0.42, 0, 0.08, 1.0, M.concL);
+      for (let i = 0; i < 6; i++) S.torus(0, 0.55 + i * 0.14, 0, 0.25 - i * 0.023, 0.045, M.copper, { rx: Math.PI / 2 });
+      S.ball(0, 1.6, 0, 0.19, M.metal, { seg: 18 }); K.pipeRing(0, 1.6, 0, 0.195, M.cyan);
+      for (const s of [-1, 1]) { S.rod([s * 0.32, 0.2, 0.2], [s * 0.22, 1.15, 0.05], 0.03, M.gun); S.ball(s * 0.22, 1.16, 0.05, 0.05, M.cyan); }
+      a.muzzle = [0, 1.6];
+    },
+    e_bunker(a, S, K) {
+      S.prism([[-0.9, -0.65], [-0.6, -0.88], [0.6, -0.88], [0.9, -0.65], [0.9, 0.65], [0.6, 0.85], [-0.6, 0.85], [-0.9, 0.65]], 0.06, 0.45, M.conc, { tx: 0.78 });
+      S.prism([[-0.6, -0.55], [0.6, -0.55], [0.6, 0.55], [-0.6, 0.55]], 0.5, 0.14, M.concL, { tx: 0.82 });
+      for (const x of [-0.42, 0, 0.42]) { S.box(x, 0.25, 0.7, 0.27, 0.11, 0.1, M.black); S.box(x, 0.355, 0.73, 0.33, 0.045, 0.14, M.concD); }
+      for (const z of [-0.3, 0.25]) for (const s of [-1, 1]) S.box(s * 0.775, 0.25, z, 0.1, 0.1, 0.26, M.black);
+      S.box(0, 0.64, 0, 0.42, 0.05, 0.42, M.ironD); hatch(S, 0, 0.69, 0, 0.15); S.box(0, 0.515, 0.5, 0.8, 0.02, 0.1, M.team);
+      K.bags(0, 0.55, 0.85, 0.42, 0.25, 2.9, 11); K.flag(-0.4, 0.62, -0.3, 0.7);
+    },
+    e_reactor(a, S, K) {
+      K.block(0, 0.1, 2.5, 0.25, 2.3, M.conc); K.hazard(0, 0.085, 1.33, 2.6);
+      for (const x of [-0.75, 0.75]) {
+        S.cyl(x, 0.33, -0.55, 0.62, 0.65, M.concL, { r2: 0.42, seg: 24 }); S.cyl(x, 0.98, -0.55, 0.42, 0.65, M.concL, { r2: 0.5, seg: 24 });
+        K.pipeRing(x, 1.63, -0.55, 0.49, M.concD); S.cyl(x, 1.62, -0.55, 0.43, 0.012, M.black, { seg: 24 }); K.pipeRing(x, 1.38, -0.55, 0.455, M.team);
+      }
+      S.box(0, 0.33, 0.45, 1.3, 0.55, 0.9, M.ironD, { b: 0.1 }); S.ball(0, 0.86, 0.45, 0.45, M.rust, { half: true, seg: 22 });
+      for (let i = 0; i < 4; i++) S.torus(0, 0.86, 0.45, 0.455, 0.018, M.gun, { ry: i * Math.PI / 4, arc: Math.PI });
+      S.ball(0, 1.1, 0.84, 0.11, M.green, { sz: 0.35 }); K.windows(0, 0.55, 0.91, 4, 0.26, M.green, 0.16, 0.1);
+      K.pipe([-0.6, 0.65, 0.45], [-0.95, 0.5, -0.05], 0.09, M.copper); K.pipe([0.6, 0.65, 0.45], [0.95, 0.5, -0.05], 0.09, M.copper); K.barrels(-1.2, 0.8, 5); K.barrels(0.85, 0.8, 5);
+    },
+    e_vats(a, S, K) {
+      K.block(0, 0, 1.6, 0.28, 2.6, M.ironD);
+      for (const z of [-0.65, 0.62]) {
+        S.cyl(0, 0.36, z, 0.6, 0.55, M.iron, { seg: 22 }); S.cyl(0, 0.9, z, 0.5, 0.03, M.green, { seg: 22 }); S.torus(0, 0.92, z, 0.56, 0.06, M.ironD, { rx: Math.PI / 2 }); K.pipeRing(0, 0.6, z, 0.62, M.team);
+        S.ball(-0.15, 0.9, z + 0.1, 0.13, M.green, { sy: 0.6 }); for (let i = 0; i < 10; i++) S.ball(Math.cos(i * TAU / 10) * 0.61, 0.46, z + Math.sin(i * TAU / 10) * 0.61, 0.025, M.brass, { seg: 5, rows: 3 });
+      }
+      K.pipe([0.68, 0.45, -1.0], [0.68, 1.2, -0.65], 0.08); K.pipe([0.68, 1.2, -0.65], [0.68, 1.2, 0.6], 0.08); K.pipe([0.68, 1.2, 0.6], [0.3, 0.95, 0.6], 0.07, M.copper);
+      K.hazard(0, 0.085, 1.45, 1.6); K.windows(0, 0.15, 1.31, 4, 0.28, M.green); K.flag(-0.7, 0.36, -1.15, 0.9);
+    },
+    m_extractor(a, S, K) {
+      K.block(-0.3, -0.25, 1.9, 0.55, 1.9, M.steel);
+      S.cyl(-0.6, 0.63, -0.5, 0.55, 0.55, M.steelD, { seg: 22 }); S.ball(-0.6, 1.18, -0.5, 0.55, M.steelL, { half: true, sy: 0.55 }); K.pipeRing(-0.6, 0.9, -0.5, 0.565, M.team);
+      for (let i = 0; i < 6; i++) S.cone(0.2 + i * 0.2, 0.1, 0.95 + (i & 1) * 0.16, 0.085, 0.3 + (i % 3) * 0.1, i & 1 ? M.gem2 : M.gem, { seg: 6 });
+      S.box(0.75, 0.08, 0.95, 1.35, 0.03, 0.55, M.gun); K.hazard(0.75, 0.085, 1.28, 1.35);
+      S.rod([0.1, 0.63, 0.3], [0.1, 1.4, 0.3], 0.07, M.yellow, { seg: 8 }); S.rod([0.1, 1.4, 0.3], [1.0, 1.25, 0.6], 0.05, M.yellow); S.rod([1.0, 1.25, 0.6], [1.0, 0.6, 0.6], 0.012, M.black);
+      K.windows(-0.75, 0.33, 0.71, 4, 0.2, M.cyan); K.mast(-1.15, 0.63, 0.45, 0.65); K.vents(0.0, 0.66, -0.9, 3);
+    },
+    m_cloud(a, S, K) {
+      K.block(0, 0.05, 1.55, 0.42, 1.4, M.steel);
+      for (const x of [-0.4, 0.4]) { S.cyl(x, 0.5, -0.15, 0.32, 0.55, M.steelD, { r2: 0.26 }); S.torus(x, 1.07, -0.15, 0.24, 0.05, M.steelL, { rx: Math.PI / 2 }); S.cyl(x, 1.04, -0.15, 0.2, 0.012, M.black); K.pipeRing(x, 0.8, -0.15, 0.3, M.team); }
+      S.box(0, 0.5, 0.45, 0.6, 0.32, 0.4, M.steelL, { b: 0.07 }); S.box(0, 0.65, 0.655, 0.45, 0.07, 0.012, M.cyan, { b: 0 }); K.mast(0, 0.82, 0.4, 0.55);
+      K.windows(-0.45, 0.27, 0.76, 3, 0.16, M.cyan); K.windows(0.45, 0.27, 0.76, 3, 0.16, M.cyan);
+    },
+    m_super_blink(a, S, K) {
+      K.block(0, 0, 2.6, 0.22, 2.5, M.steel);
+      S.cyl(0, 0.3, 0.05, 0.95, 0.07, M.steelD, { seg: 32 }); S.cyl(0, 0.37, 0.05, 0.72, 0.012, M.black, { seg: 32 }); K.pipeRing(0, 0.39, 0.05, 0.73, M.violet); K.pipeRing(0, 0.39, 0.05, 0.4, M.violet);
+      for (const x of [-1.05, 1.05]) { S.box(x, 0.3, -0.05, 0.38, 1.15, 0.5, M.steelD, { b: 0.09 }); S.box(x, 1.25, -0.05, 0.42, 0.09, 0.54, M.team); S.ball(x, 1.55, -0.05, 0.09, M.violet); }
+      S.torus(0, 1.15, -0.05, 1.03, 0.11, M.steelL, { arc: Math.PI, seg: 10, n: 40 }); S.torus(0, 1.15, 0.075, 1.03, 0.025, M.violet, { arc: Math.PI, n: 40 });
+      for (let i = 0; i < 5; i++) { const an = (i + 0.5) * Math.PI / 5; S.box(Math.cos(an) * 1.03, 1.06 + Math.sin(an) * 1.03, -0.05, 0.19, 0.19, 0.3, M.steelD, { rz: an }); }
+      K.hazard(0, 0.085, 1.45, 2.5); K.windows(-0.8, 0.14, 1.26, 3, 0.22, M.violet); K.windows(0.8, 0.14, 1.26, 3, 0.22, M.violet);
+      const D = a.part('spin', [0, 0.9, 0.05], { speed: 1.8 }); for (let i = 0; i < 4; i++) D.ico(Math.cos(i * TAU / 4) * 0.55, 0, Math.sin(i * TAU / 4) * 0.55, 0.08, M.violet, { sy: 1.8 });
+    },
+    m_super_storm(a, S, K) {
+      K.block(0, 0, 2.6, 0.32, 2.5, M.steel);
+      S.cyl(0, 0.4, 0, 0.85, 0.3, M.steelD, { r2: 0.68, seg: 28 }); K.pipeRing(0, 0.6, 0, 0.76, M.team); S.cyl(0, 0.7, 0, 0.34, 0.8, M.steelL);
+      S.cyl(0, 1.5, 0, 0.09, 0.95, M.steelD); for (let i = 0; i < 4; i++) S.torus(0, 1.65 + i * 0.22, 0, 0.42 - i * 0.075, 0.035, i & 1 ? M.steelL : M.cyan, { rx: Math.PI / 2 }); S.ball(0, 2.55, 0, 0.17, M.cyan);
+      for (const [x, z] of [[-1.02, -0.95], [1.02, -0.95], [-1.02, 0.95], [1.02, 0.95]]) { S.rod([x, 0.4, z], [x, 1.45, z], 0.075, M.gun, { seg: 8 }); for (let i = 0; i < 3; i++) S.torus(x, 0.8 + i * 0.18, z, 0.14, 0.03, M.copper, { rx: Math.PI / 2 }); S.ball(x, 1.52, z, 0.09, M.cyan); S.rod([x, 0.55, z], [0, 1.0, 0], 0.028, M.black); }
+      K.hazard(0, 0.085, 1.45, 2.5); K.windows(0, 0.2, 1.27, 6, 0.3, M.cyan);
+    },
+    e_super_shield(a, S, K) {
+      K.block(0, 0, 2.6, 0.32, 2.5, M.conc);
+      for (const [x, z] of [[-1.0, -0.95], [1.0, -0.95], [-1.0, 0.95], [1.0, 0.95]]) { S.box(x, 0.4, z, 0.4, 0.45, 0.4, M.rust, { b: 0.07 }); S.cone(x, 0.85, z, 0.16, 0.75, M.ironD, { seg: 6 }); S.ball(x, 1.55, z, 0.07, M.orange); K.pipeRing(x, 1.05, z, 0.14, M.team); }
+      S.cyl(0, 0.4, 0, 0.8, 0.3, M.ironD, { seg: 24 }); S.ball(0, 0.7, 0, 0.7, mat('#8a5a20', 0.34, 0.85, 0.12), { half: true, sy: 1.15, seg: 26, rows: 14 });
+      for (let i = 0; i < 4; i++) S.torus(0, 0.7, 0, 0.71, 0.035, M.gun, { ry: i * Math.PI / 4, arc: Math.PI, n: 26 }); K.pipeRing(0, 1.15, 0, 0.6, M.gun); S.ball(0, 1.55, 0, 0.12, M.orange);
+      K.hazard(0, 0.085, 1.45, 2.5); K.door(0, 1.26, 0.45, 0.2, M.orange);
+    },
+    e_super_comet(a, S, K) {
+      K.block(0, 0, 2.6, 0.38, 2.5, M.conc);
+      S.cyl(0, 0.46, 0, 0.95, 0.08, M.ironD, { seg: 28 }); S.cyl(0, 0.54, 0, 0.74, 0.012, M.black, { seg: 28 }); S.torus(0, 0.55, 0, 0.78, 0.055, M.gun, { rx: Math.PI / 2 });
+      for (const s of [-1, 1]) { S.box(s * 1.0, 0.5, -0.35, 0.09, 0.85, 1.0, M.iron, { rz: s * 0.55 }); S.box(s * 1.22, 1.22, -0.35, 0.1, 0.09, 1.02, M.team, { rz: s * 0.55 }); S.rod([s * 0.75, 0.55, 0.45], [s * 0.3, 1.25, 0.1], 0.04, M.yellow); }
+      S.cyl(0, 0.55, 0, 0.27, 1.0, M.white, { seg: 18 }); S.cyl(0, 1.12, 0, 0.275, 0.17, M.team, { seg: 18 }); S.cyl(0, 1.4, 0, 0.274, 0.06, M.yellow, { seg: 18 }); S.cyl(0, 1.55, 0, 0.27, 0.55, M.red, { r2: 0.01, seg: 18 });
+      for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + 0.78; S.box(Math.cos(an) * 0.34, 0.55, Math.sin(an) * 0.34, 0.2, 0.36, 0.025, M.ironD, { ry: -an }); }
+      S.box(0.95, 0.46, 0.9, 0.45, 0.3, 0.4, M.rust, { b: 0.05 }); K.windows(0.95, 0.58, 1.11, 2, 0.17, M.orange); K.hazard(0, 0.085, 1.45, 2.5); K.barrels(-1.2, 0.85, 4);
+    },
+    n_house(a, S, K) {
+      S.box(0, 0.08, -0.05, 1.4, 0.65, 1.15, M.brick);
+      S.prism([[-0.75, -0.68], [0.1, -0.68], [0.1, 0.58], [-0.75, 0.58]], 0.73, 0.5, mat('#5c3a30', 0.95, 0), { tx: 0.98, tz: 0.04 });
+      for (let i = 0; i < 4; i++) S.rod([0.18 + i * 0.16, 0.73, 0.52], [0.18 + i * 0.16, 1.2 - i * 0.07, -0.05], 0.025, M.wood);
+      S.box(0.45, 0.73, -0.45, 0.45, 0.3 , 0.12, M.brick); S.box(0.62, 0.73, -0.2, 0.12, 0.18, 0.4, M.brick); S.box(-0.4, 1.0, -0.3, 0.16, 0.42, 0.16, mat('#6e4638', 0.95, 0));
+      S.box(-0.05, 0.08, 0.53, 0.24, 0.4, 0.02, M.black, { b: 0 }); S.box(-0.05, 0.25, 0.545, 0.34, 0.05, 0.015, M.wood, { rz: 0.5, b: 0 });
+      for (const x of [-0.47, 0.42]) { S.box(x, 0.3, 0.53, 0.25, 0.23, 0.02, M.black, { b: 0 }); S.box(x, 0.4, 0.545, 0.3, 0.035, 0.015, M.wood, { rz: 0.6, b: 0 }); S.box(x, 0.4, 0.546, 0.3, 0.035, 0.015, M.wood, { rz: -0.6, b: 0 }); }
+      for (let i = 0; i < 18; i++) S.ico(0.2 + hash(i, 3) * 0.7, 0.1, 0.45 + hash(i, 4) * 0.45, 0.04 + hash(i, 5) * 0.08, i & 1 ? M.concD : M.brick, { rx: i, ry: i, sy: 0.6 });
+    },
+    n_well(a, S, K) {
+      S.box(0, 0.06, 0, 1.7, 0.1, 1.5, M.concD);
+      S.cyl(-0.45, 0.14, -0.3, 0.33, 0.55, M.rust); S.ball(-0.45, 0.69, -0.3, 0.33, M.ironD, { half: true, sy: 0.4 });
+      for (const s of [-1, 1]) { S.rod([0.35 + s * 0.3, 0.14, 0.2], [0.35, 1.0, 0.1], 0.035, M.gun); S.rod([0.35 + s * 0.3, 0.14, 0], [0.35, 1.0, 0.1], 0.035, M.gun); }
+      S.box(-0.1, 0.14, 0.4, 0.45, 0.28, 0.3, M.olive); K.pipe([0.6, 0.14, 0.1], [0.6, 0.4, 0.1], 0.06); K.pipe([0.6, 0.3, 0.1], [-0.3, 0.3, -0.3], 0.045, M.copper); K.hazard(0, 0.17, 0.66, 1.5);
+      S.box(0.0, 0.42, 0.4, 0.16, 0.09, 0.12, M.team); K.barrels(0.45, -0.6, 5);
+      const D = a.part('bob', [0.35, 1.02, 0.1], { speed: 2 }); D.box(0.04, -0.03, 0, 0.95, 0.09, 0.11, M.yellow); D.ball(0.54, -0.02, 0, 0.13, M.ironD, { sx: 0.8, sz: 0.6 }); D.rod([0.56, -0.02, 0], [0.56, -0.6, 0], 0.012, M.metal); D.box(-0.4, -0.12, 0, 0.18, 0.16, 0.18, M.team);
+    },
+    n_hospital(a, S, K) {
+      K.block(0, -0.05, 1.55, 0.6, 1.3, M.white);
+      S.box(0, 0.68, -0.05, 0.75, 0.04, 0.75, M.concL); S.box(0, 0.72, -0.05, 0.6, 0.02, 0.18, M.red); S.box(0, 0.722, -0.05, 0.18, 0.02, 0.6, M.red);
+      K.door(0, 0.6, 0.36, 0.32, M.warm); K.windows(-0.5, 0.3, 0.61, 2, 0.19, M.warm, 0.12, 0.12); K.windows(0.5, 0.3, 0.61, 2, 0.19, M.warm, 0.12, 0.12);
+      K.bags(-0.5, 0.78, 0.3, 0.14, 0.25, 2.9, 4); K.bags(0.5, 0.78, 0.3, 0.14, 0.25, 2.9, 4); S.prism([[-0.9, -0.3], [-0.6, -0.3], [-0.6, 0.3], [-0.9, 0.3]], 0.08, 0.3, M.olive, { tx: 0.1, tz: 1 }); K.flag(0.82, 0.08, -0.7, 1.0);
+    },
+    n_tower(a, S, K) {
+      S.prism([[-0.55, -0.55], [0.55, -0.55], [0.55, 0.55], [-0.55, 0.55]], 0.06, 1.2, M.concL, { tx: 0.68 });
+      for (let y = 0.35; y < 1.2; y += 0.3) S.box(0, y, 0, 1.11 - y * 0.29, 0.025, 1.11 - y * 0.29, M.concD);
+      S.box(0, 1.26, 0, 1.0, 0.09, 1.0, M.concD); S.box(0, 1.35, 0, 0.82, 0.24, 0.82, M.conc); S.box(0, 1.41, 0, 0.84, 0.09, 0.84, M.black);
+      S.prism([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]], 1.59, 0.28, mat('#5c3a30', 0.95, 0), { tx: 0.15 });
+      K.door(0, 0.53, 0.2, 0.22); K.windows(0, 0.7, 0.45, 1, 0, M.warm, 0.1, 0.16); K.flag(0.42, 1.35, 0.42, 0.75); S.box(0, 1.25, 0.505, 0.7, 0.09, 0.012, M.team, { b: 0 });
+      for (let i = 0; i < 10; i++) S.ico(-0.8 + hash(i, 9) * 1.6, 0.09, 0.62 + hash(i, 10) * 0.25, 0.06, M.concD, { rx: i, sy: 0.6 });
+    },
+    n_airport(a, S, K) {
+      S.box(0, 0.06, 0, 2.85, 0.04, 2.85, M.concD);
+      S.box(0, 0.1, 0.7, 2.75, 0.012, 1.0, M.gun, { b: 0 }); for (let x = -1.15; x <= 1.16; x += 0.46) S.box(x, 0.113, 0.7, 0.24, 0.008, 0.05, M.white, { b: 0 });
+      K.helipad(0.85, 0.1, -0.1, 0.38);
+      S.cyl(-0.65, 0.1, -0.65, 0.58, 1.1, M.olive, { axis: 'x', seg: 22 }); S.box(-0.09, 0.08, -0.65, 0.03, 0.5, 0.9, M.black); for (const x of [-1.1, -0.65, -0.2]) S.torus(x, 0.1, -0.65, 0.585, 0.025, M.ironD, { ry: Math.PI / 2, arc: Math.PI });
+      S.box(0.75, 0.08, -1.0, 0.4, 0.95, 0.4, M.conc); S.box(0.75, 1.03, -1.0, 0.58, 0.25, 0.58, M.glass); S.box(0.75, 1.28, -1.0, 0.66, 0.07, 0.66, M.concD); K.mast(0.75, 1.35, -1.0, 0.4); S.box(0.75, 0.92, -1.0, 0.6, 0.06, 0.6, M.team);
+      S.rod([0.1, 0.08, -0.15], [0.1, 0.8, -0.15], 0.016, M.metal); S.cone(0.27, 0.77, -0.15, 0.07, 0.3, M.orange, { rz: -Math.PI / 2 }); K.crates(-1.2, 0.0, 6, 19);
+    },
+  };
+
+  function wallModel(a, S, iron) {
+    const col = iron ? mat('#6e5a4a', 0.85, 0.3) : M.conc;
+    S.box(0, 0, 0, 0.62, 0.55, 0.62, col, { b: 0.08 }); S.box(0, 0.55, 0, 0.5, 0.09, 0.5, iron ? M.ironD : M.concD); S.box(0, 0.64, 0, 0.2, 0.03, 0.4, M.team);
+    if (iron) for (const s of [-1, 1]) { rivets(S, -0.2, 0.2, 0.4, s * 0.31, 0.13); S.cone(s * 0.15, 0.64, 0, 0.04, 0.15, M.metal); }
+    else for (let i = 0; i < 7; i++) S.torus(-0.24 + i * 0.08, 0.72, 0, 0.065, 0.007, M.gun, { ry: Math.PI / 2 + 0.4, seg: 4, n: 12 });
+  }
+  function wallArm(a, S, iron) {
+    const col = iron ? mat('#6e5a4a', 0.85, 0.3) : M.conc;
+    S.box(0.34, 0, 0, 0.34, 0.45, 0.42, col); S.box(0.34, 0.45, 0, 0.34, 0.06, 0.3, iron ? M.ironD : M.concD); S.box(0.34, 0.3, 0.215, 0.34, 0.035, 0.012, iron ? M.rust : M.concD, { b: 0 }); S.box(0.34, 0.3, -0.215, 0.34, 0.035, 0.012, iron ? M.rust : M.concD, { b: 0 });
+  }
+
+  // ---------------------------------------------------------------- scenery, props, debris
+  // ---------------------------------------------------------------- foliage and rock builders
+  // textured branch cards (needles.png); tiers of them make conifers, shells make broadleaf crowns
+  function leafCard(G, base, dir, len, wid, nrm, tint) {
+    const side = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0));
+    if (side.lengthSq() < 1e-6) side.set(0, 0, 1);
+    side.normalize().multiplyScalar(wid / 2);
+    const tip = base.clone().addScaledVector(dir, len);
+    const P = [base.clone().sub(side), tip.clone().sub(side), tip.clone().add(side), base.clone().add(side)];
+    const UV = [[0.06, 0.37], [0.92, 0.37], [0.92, 0.71], [0.06, 0.71]];
+    for (const i of [0, 1, 2, 0, 2, 3]) { G.pos.push(P[i].x, P[i].y, P[i].z); G.nor.push(nrm.x, nrm.y, nrm.z); G.col.push(tint.r, tint.g, tint.b); G.uv.push(UV[i][0], UV[i][1]); }
+  }
+  function conifer(a, height, radius, tiers, seed) {
+    const G = a.leaves(), tint = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+    for (let t = 0; t < tiers; t++) {
+      const f = t / (tiers - 1), y = 0.2 + f * (height - 0.3), r = radius * (1 - f * 0.82), n = 7 - ((f * 2.5) | 0);
+      for (let i = 0; i < n; i++) {
+        const an = (i + hash(t, i, seed) * 0.7) / n * TAU + t * 1.9;
+        const dir = new THREE.Vector3(Math.cos(an), -0.28 - hash(i, t, seed + 1) * 0.2 + f * 0.3, Math.sin(an)).normalize();
+        tint.setScalar(0.5 + f * 0.45 + hash(i, t, seed + 2) * 0.25);
+        const nrm = new THREE.Vector3(Math.cos(an) * 0.7, 0.75, Math.sin(an) * 0.7).normalize();
+        leafCard(G, new THREE.Vector3(0, y, 0), dir, r * (1.05 + hash(t, i, seed + 3) * 0.35), r * 0.85, nrm, tint);
+      }
+    }
+    for (let i = 0; i < 3; i++) leafCard(G, new THREE.Vector3(0, height - 0.22, 0), new THREE.Vector3(Math.cos(i * 2.1) * 0.25, 1, Math.sin(i * 2.1) * 0.25).normalize(), 0.3, 0.2, up, tint.setScalar(1));
+  }
+  function crown(a, cy, radius, n, seed, warm) {
+    const G = a.leaves(), tint = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      const u = hash(i, seed, 1) * 2 - 1, an = hash(i, seed, 2) * TAU, s = Math.sqrt(1 - u * u), r = radius * (0.35 + hash(i, seed, 3) * 0.6);
+      const out = new THREE.Vector3(Math.cos(an) * s, u * 0.75, Math.sin(an) * s);
+      const p = out.clone().multiplyScalar(r); p.y += cy;
+      const dir = new THREE.Vector3(hash(i, seed, 4) - 0.5, hash(i, seed, 5) - 0.6, hash(i, seed, 6) - 0.5).add(out).normalize();
+      const k = 0.55 + (u + 1) * 0.3 + hash(i, seed, 7) * 0.2;
+      tint.setRGB(k * (warm ? 1.5 : 1.1), k, k * 0.8);
+      leafCard(G, p, dir, radius * 0.85, radius * 0.62, new THREE.Vector3(out.x, out.y + 0.7, out.z).normalize(), tint);
+    }
+  }
+  // lumpy displaced rock
+  function rock(S, x, y, z, r, sy, seed, m) {
+    const g = new THREE.IcosahedronGeometry(r, r >= 0.3 ? 2 : r >= 0.12 ? 1 : 0), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      _v.fromBufferAttribute(p, i);
+      const nx = _v.x / r, ny = _v.y / r, nz = _v.z / r;
+      const k = 0.62 + noise(nx * 2.1 + seed, ny * 2.1 + nz * 1.7) * 0.55 + noise(nz * 4.3 + seed * 3, nx * 4.3 - ny * 3) * 0.3;
+      p.setXYZ(i, _v.x * k, _v.y * k * (sy || 1), _v.z * k);
+    }
+    g.computeVertexNormals();
+    S.G.add(g, xf(x, y, z, 0, seed, 0), m || M.rock);
+    g.dispose();
+  }
+  const trunk = (S, h, r) => { S.cyl(0, 0, 0, r, h * 0.55, M.bark, { r2: r * 0.65, seg: 7 }); S.cyl(0, h * 0.55, 0, r * 0.65, h * 0.4, M.bark, { r2: 0.01, seg: 6 }); };
+  const PROP = {
+    pine(a, S) { trunk(S, 1.7, 0.07); conifer(a, 1.75, 0.55, 8, 3); },
+    pine2(a, S) { trunk(S, 1.35, 0.06); conifer(a, 1.4, 0.48, 7, 11); },
+    oak(a, S) { S.cyl(0, 0, 0, 0.085, 0.65, M.bark, { r2: 0.05, seg: 7 }); for (const [x, y, z] of [[0.24, 0.95, 0.05], [-0.22, 0.9, -0.12], [0.02, 1.0, 0.2]]) S.rod([0, 0.45, 0], [x, y, z], 0.03, M.bark, { r2: 0.008, seg: 5 }); crown(a, 1.0, 0.46, 46, 5, false); },
+    dead(a, S) { const m = mat('#2e2620', 0.95, 0, 0, 0, 6); S.cyl(0, 0, 0, 0.075, 0.95, m, { r2: 0.028, seg: 7 }); for (const [x, y, z, x2, y2, z2] of [[0, 0.45, 0, 0.32, 0.8, 0.05], [0, 0.62, 0, -0.28, 0.98, -0.1], [0, 0.8, 0, 0.08, 1.2, 0.22], [0.2, 0.67, 0.03, 0.4, 0.66, -0.16], [-0.17, 0.83, -0.06, -0.22, 1.14, 0.08], [0, 0.9, 0, -0.04, 1.3, -0.05]]) S.rod([x, y, z], [x2, y2, z2], 0.022, m, { r2: 0.004, seg: 4 }); },
+    boulder(a, S) { rock(S, 0, 0.16, 0, 0.42, 0.78, 3); rock(S, 0.28, 0.07, 0.22, 0.2, 0.75, 8, M.rockD); rock(S, -0.3, 0.05, -0.14, 0.17, 0.7, 5, M.rockD); },
+    crag(a, S) { rock(S, 0, 0.32, 0, 0.5, 1.15, 1, M.rockD); rock(S, 0.22, 0.14, 0.2, 0.32, 0.9, 6); rock(S, -0.24, 0.18, 0.14, 0.28, 1.1, 9); rock(S, 0.02, 0.72, -0.03, 0.24, 1.1, 4); },
+    pebble(a, S) { rock(S, 0, 0.025, 0, 0.09, 0.6, 2); rock(S, 0.14, 0.012, 0.06, 0.05, 0.6, 7, M.rockD); rock(S, -0.09, 0.01, -0.09, 0.04, 0.6, 12, M.rockD); },
+    tuft(a, S) { for (let i = 0; i < 16; i++) { const an = i * 2.4, r = 0.02 + (i % 5) * 0.028, x = Math.cos(an) * r, z = Math.sin(an) * r; S.cyl(x, 0, z, 0.007, 0.08 + (i % 4) * 0.03, i & 1 ? M.grass1 : M.grass2, { r2: 0.001, seg: 3, rz: -x * 5, rx: z * 5, anim: [5, 0, 0] }); } },
+    bush(a, S) { crown(a, 0.13, 0.2, 14, 17, false); },
+    ruin(a, S) {
+      const br = M.brick, c = M.concD;
+      for (let i = 0; i < 6; i++) S.box(-0.4 + i * 0.16, 0, -0.34, 0.16, 0.14 + hash(i, 91) * 0.5 * (i < 3 ? 1 : 0.5), 0.09, br, { b: 0.008 });
+      for (let i = 0; i < 4; i++) S.box(-0.44, 0, -0.22 + i * 0.15, 0.09, 0.1 + hash(i, 92) * 0.35, 0.15, br, { b: 0.008 });
+      S.box(-0.2, 0.3, -0.34, 0.12, 0.14, 0.1, M.black, { b: 0 });
+      for (let i = 0; i < 26; i++) S.box((hash(i, 93) - 0.4) * 0.8, 0, (hash(i, 94) - 0.4) * 0.7, 0.03 + hash(i, 95) * 0.1, 0.02 + hash(i, 96) * 0.05, 0.03 + hash(i, 97) * 0.08, i % 3 ? c : br, { ry: i, rz: hash(i, 98) - 0.5 });
+      S.rod([-0.36, 0.34, -0.3], [0.18, 0.04, 0.12], 0.022, M.bark); S.rod([0.1, 0.02, -0.1], [0.14, 0.3, -0.05], 0.006, M.rust, { seg: 4 });
+    },
+    hulk(a, S) { // burnt-out vehicle left from an earlier battle
+      const m = mat('#332b26', 0.82, 0.4, 0, 0, 0), r = mat('#4a2a18', 0.9, 0.35, 0, 0, 4);
+      S.prism(hullShape(0.9, 0.46), 0.04, 0.16, m, { tx: 0.92 }); S.box(-0.05, 0.19, 0.02, 0.38, 0.13, 0.32, r, { ry: 0.5, rz: 0.08 });
+      S.rod([0.08, 0.27, 0.08], [0.5, 0.1, 0.3], 0.026, m); for (const s of [-1, 1]) for (let i = 0; i < 4; i++) S.cyl(-0.3 + i * 0.2, 0.09, s * 0.27, 0.09, 0.07, M.black, { axis: 'z', seg: 9 });
+    },
+    stakes(a, S) { for (let i = 0; i < 3; i++) { const x = -0.3 + i * 0.3; S.rod([x - 0.09, 0, -0.08], [x + 0.09, 0.2, 0.08], 0.016, M.rust, { seg: 4 }); S.rod([x + 0.09, 0, -0.08], [x - 0.09, 0.2, 0.08], 0.016, M.rust, { seg: 4 }); } S.rod([-0.42, 0.13, 0], [0.42, 0.12, 0], 0.004, M.gun, { seg: 3 }); },
+    stump(a, S) { S.cyl(0, 0, 0, 0.11, 0.13, M.bark, { r2: 0.09, seg: 8 }); S.cyl(0, 0.13, 0, 0.085, 0.008, M.wood, { seg: 8 }); S.rod([0.1, 0.05, 0.08], [0.42, 0.05, 0.2], 0.05, M.bark); },
+    junk(a, S) { for (let i = 0; i < 7; i++) S.box((hash(i, 4) - 0.5) * 0.5, 0, (hash(i, 5) - 0.5) * 0.4, 0.05 + hash(i, 6) * 0.09, 0.03 + hash(i, 7) * 0.05, 0.05 + hash(i, 8) * 0.07, i < 4 ? M.concD : M.rust, { ry: i }); S.rod([-0.18, 0.02, 0.05], [0.02, 0.22, 0.09], 0.01, M.rust); },
+    drum(a, S) { S.cyl(0, 0.09, 0, 0.09, 0.24, M.rust, { axis: 'x', seg: 10 }); S.torus(0.05, 0.09, 0, 0.092, 0.01, M.gun, { ry: Math.PI / 2, n: 12 }); },
+    flotsam(a, S) { S.box(0, -0.2, 0, 0.3, 0.03, 0.06, M.wood, { ry: 0.5 }); S.box(0.1, -0.2, 0.12, 0.18, 0.025, 0.05, M.wood, { ry: -0.4 }); },
+    bridge(a, S) { S.box(0, -0.09, 0, 1.0, 0.11, 1.02, M.concD, { b: 0 }); for (let x = -0.4; x <= 0.41; x += 0.2) S.box(x, 0.018, 0, 0.12, 0.008, 0.96, M.ironD, { b: 0 }); for (const s of [-1, 1]) S.box(s * 0.35, -0.55, 0, 0.14, 0.48, 0.14, M.concD); },
+    rail(a, S) { S.box(0, 0.02, 0, 1.0, 0.04, 0.07, M.ironD); S.box(0, 0.2, 0, 1.0, 0.035, 0.035, M.iron); for (const x of [-0.42, 0, 0.42]) S.box(x, 0.02, 0, 0.045, 0.2, 0.045, M.iron); },
+    ore0(a, S) { crystals(S, 4, 0.8, false); }, ore1(a, S) { crystals(S, 7, 1, false); }, ore2(a, S) { crystals(S, 11, 1.2, false); },
+    gem0(a, S) { crystals(S, 3, 0.8, true); }, gem1(a, S) { crystals(S, 5, 1, true); }, gem2(a, S) { crystals(S, 8, 1.2, true); },
+    crate(a, S) { S.box(0, 0, 0, 0.45, 0.32, 0.4, M.olive, { b: 0.04 }); for (const x of [-0.15, 0.15]) S.box(x, 0.001, 0, 0.055, 0.33, 0.42, M.ironD); S.box(0, 0.32, 0, 0.16, 0.015, 0.16, M.white, { ry: Math.PI / 4, b: 0 }); S.ball(0.17, 0.37, 0.14, 0.035, M.orange); },
+    chunk(a, S) { S.ico(0, 0, 0, 1, mat('#2e2a26', 0.8, 0.5), { sy: 0.55, sz: 0.7 }); },
+    gib(a, S) { S.box(0, -0.5, 0, 1.6, 1, 1.1, M.team, { b: 0.2 }); },
+    rubble(a, S) {
+      for (let i = 0; i < 46; i++) S.box((hash(i, 1) - 0.5) * 0.82, hash(i, 3) * 0.05, (hash(i, 2) - 0.5) * 0.82, 0.05 + hash(i, 4) * 0.13, 0.025 + hash(i, 5) * 0.07, 0.05 + hash(i, 6) * 0.11, [M.concD, M.conc, M.ironD, M.rust, M.black][i % 5], { ry: hash(i, 7) * 3, rx: (hash(i, 8) - 0.5) * 0.8, rz: (hash(i, 9) - 0.5) * 0.8 });
+      for (let i = 0; i < 9; i++) { const x = (hash(i, 11) - 0.5) * 0.7, z = (hash(i, 12) - 0.5) * 0.7; S.rod([x, 0.02, z], [x + (hash(i, 13) - 0.5) * 0.25, 0.1 + hash(i, 14) * 0.18, z + (hash(i, 15) - 0.5) * 0.2], 0.008, M.rust, { seg: 4 }); }
+      for (const [x, z, r] of [[-0.34, -0.28, 0.1], [0.3, -0.34, -0.2]]) { S.box(x, 0, z, 0.18, 0.2, 0.05, M.concD, { ry: r }); S.box(x, 0.14, z, 0.19, 0.035, 0.055, M.team, { ry: r, b: 0 }); }
+    },
+    warhead(a, S) { S.cyl(0, 0, 0, 0.3, 1.3, M.white, { axis: 'x', seg: 18 }); S.cyl(0.9, 0, 0, 0.3, 0.55, M.red, { axis: 'x', r2: 0.01, seg: 18 }); S.cyl(0.15, 0, 0, 0.31, 0.14, M.yellow, { axis: 'x', seg: 18 }); for (let i = 0; i < 4; i++) S.box(-0.6, -0.025 + Math.sin(i * TAU / 4) * 0.34, Math.cos(i * TAU / 4) * 0.34, 0.4, i & 1 ? 0.32 : 0.05, i & 1 ? 0.05 : 0.32, M.ironD); S.cyl(-0.7, 0, 0, 0.18, 0.1, M.orange, { axis: 'x' }); },
+    chute(a, S) { S.ball(0, 0.62, 0, 0.42, mat('#5d6044', 0.9, 0), { half: true, sy: 0.75 }); S.torus(0, 0.63, 0, 0.41, 0.015, M.team, { rx: Math.PI / 2 }); for (let i = 0; i < 6; i++) S.rod([Math.cos(i) * 0.4, 0.62, Math.sin(i) * 0.4], [0, 0.05, 0], 0.005, M.tan, { seg: 3 }); },
+    scaffold(a, S) { for (const x of [-0.5, -0.17, 0.17, 0.5]) for (const z of [-0.5, 0.5]) S.rod([x, 0, z], [x, 1, z], 0.012, M.yellow, { seg: 4 }); for (const y of [0.33, 0.66, 1]) for (const s of [-1, 1]) { S.rod([-0.5, y, s * 0.5], [0.5, y, s * 0.5], 0.009, M.yellow, { seg: 4 }); S.rod([s * 0.5, y, -0.5], [s * 0.5, y, 0.5], 0.009, M.yellow, { seg: 4 }); } },
+  };
+  function crystals(S, n, k, gem) {
+    for (let i = 0; i < n; i++) {
+      const x = (hash(i, n, 21) - 0.5) * 0.76, z = (hash(i, n, 22) - 0.5) * 0.7, r = (0.055 + hash(i, n, 23) * 0.06) * k;
+      const m = gem ? (i % 3 ? M.gem : M.gem2) : (i % 3 ? M.ore : M.ore2);
+      if (gem && i % 2) S.ico(x, r * 0.2, z, r * 0.8, M.rockD, { sy: 0.6, rx: i }); else if (gem) S.cyl(x, 0, z, r * 0.55, r * 1.9, m, { r2: 0.008, seg: 5, rz: (hash(i, n, 24) - 0.5) * 0.7, rx: (hash(i, n, 25) - 0.5) * 0.7 });
+      else S.ico(x, r * 0.35, z, r * 0.95, m, { rx: i * 1.7, ry: i * 2.3, sy: 0.7 });
+    }
+  }
+
+  function dress(S, K, d, id) {
+    const w = d.size[0], h = d.size[1];
+    if (w < 2 || h < 2) return;
+    let seed = 0; for (let i = 0; i < id.length; i++) seed = (seed * 31 + id.charCodeAt(i)) | 0;
+    const R = (i) => hash(i, seed & 1023, 5);
+    const x0 = w / 2 - 0.14, z0 = h / 2 - 0.1;
+    for (let i = 0; i < 6; i++) for (let row = 0; row < 2; row++) if (!(row && i === 5)) S.ball(-x0 + 0.05 + i * 0.11 + row * 0.055, 0.11 + row * 0.055, z0, 0.065, M.tan, { sy: 0.55, sx: 0.95, sz: 0.7, seg: 7, rows: 4 });
+    K.crates(x0 - 0.45, z0 - 0.2, 4, seed & 255); K.barrels(x0 - 0.28, -z0 + 0.04, 4);
+    for (const sx of [-1, 1]) { const x = sx * x0, z = -z0 + 0.05; S.rod([x, 0.07, z], [x, 0.85, z], 0.014, M.gun); S.box(x - sx * 0.04, 0.82, z + 0.02, 0.1, 0.07, 0.06, M.gun); S.box(x - sx * 0.04, 0.835, z + 0.053, 0.075, 0.042, 0.008, M.warm, { b: 0 }); }
+    for (let i = 0; i < 5; i++) { const x = -x0 + R(i) * w * 0.8; S.rod([x, 0.1, h * 0.36], [x + (R(i + 9) - 0.5) * 0.5, 0.095, z0], 0.012, M.rubber, { seg: 4 }); }
+    for (let i = 0; i < 18; i++) S.box((R(i + 20) - 0.5) * (w - 0.2), 0.08, (R(i + 40) < 0.5 ? -1 : 1) * (z0 - R(i + 60) * 0.1), 0.02 + R(i + 80) * 0.05, 0.015 + R(i + 90) * 0.03, 0.02 + R(i + 100) * 0.05, i & 1 ? M.concD : M.rust, { ry: i });
+  }
+
+  const cache = new Map();
+  // lazily built model for any def id or prop name
+  function model(id) {
+    let m = cache.get(id);
+    if (m) return m;
+    const d = MC.DEFS[id];
+    m = makeModel((a) => {
+      const S = a.body;
+      if (id === 'wallpost:e' || id === 'wallpost:m') wallModel(a, S, id.endsWith('e'));
+      else if (id === 'wallarm:e' || id === 'wallarm:m') wallArm(a, S, id.endsWith('e'));
+      else if (CR[id]) (CR[id].quad ? dogModel : soldierModel)(a, CR[id]);
+      else if (UNIT[id]) UNIT[id](a);
+      else if (BUILD[id]) { const K = kit(S); if (!(d.water || d.size[0] === 1 || /depot|bunker/.test(id))) K.pad(d.size[0], d.size[1], d.faction); BUILD[id](a, S, K); if (!d.water && d.role !== 'wall') dress(S, K, d, id); }
+      else if (PROP[id]) PROP[id](a, S);
+      else if (d && d.kind === 'building') { const K = kit(S); K.pad(d.size[0], d.size[1], d.faction); K.block(0, 0, d.size[0] * 0.75, 0.7, d.size[1] * 0.7, M.conc); S.box(0, 0.8, 0, d.size[0] * 0.5, 0.05, 0.2, M.team); }
+      else { S.box(0, 0.05, 0, 0.7, 0.3, 0.45, M.iron); S.box(0, 0.35, 0, 0.3, 0.1, 0.3, M.team); }
+    });
+    cache.set(id, m);
+    return m;
+  }
+
+  // ---------------------------------------------------------------- textures and materials
+  // CC0 photo textures (assets/textures.js). Flat fallbacks are used until they decode, or if missing.
+  const IMG = {}, texWait = [];
+  let texLeft = 0;
+  const onTextures = (fn) => { if (texLeft) texWait.push(fn); else fn(); };
+  for (const name in MC.TEX || {}) {
+    const im = new Image();
+    texLeft++;
+    im.onload = im.onerror = () => { if (--texLeft === 0) for (const fn of texWait.splice(0)) fn(); };
+    im.src = MC.TEX[name];
+    IMG[name] = im;
+  }
+  const texCache = {};
+  function tex(name, grey) {
+    let t = texCache[name];
+    if (t) return t;
+    const blank = mkCanvas(4, 4), g = blank.getContext('2d');
+    if (name !== 'needles') { g.fillStyle = grey || '#808080'; g.fillRect(0, 0, 4, 4); }
+    t = texCache[name] = new THREE.Texture(blank);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.needsUpdate = true;
+    if (name === 'needles') t.colorSpace = THREE.SRGBColorSpace;
+    onTextures(() => { const im = IMG[name]; if (im && im.width) { t.dispose(); t.image = im; t.needsUpdate = true; } });
+    return t;
+  }
+  // terrain layers as one array texture, so the ground needs only two samplers
+  const LAYERS = ['grass', 'dirt', 'sand', 'rock', 'asphalt', 'snow'];
+  const arrays = {};
+  function layerArray(suffix, srgb) {
+    if (arrays[suffix]) return arrays[suffix];
+    const N = 512, data = new Uint8Array(N * N * 4 * LAYERS.length);
+    for (let i = 0; i < data.length; i += 4) { data[i] = data[i + 1] = suffix === 'n' ? 128 : 110; data[i + 2] = suffix === 'n' ? 255 : 100; data[i + 3] = 255; }
+    const t = new THREE.DataArrayTexture(data, N, N, LAYERS.length);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    onTextures(() => {
+      const c = mkCanvas(N, N), g = c.getContext('2d', { willReadFrequently: true });
+      LAYERS.forEach((name, i) => {
+        const im = IMG[name + '_' + suffix] || (name === 'snow' ? IMG['sand_' + suffix] : null);
+        if (!im || !im.width) return;
+        g.drawImage(im, 0, 0, N, N);
+        try { data.set(g.getImageData(0, 0, N, N).data, i * N * N * 4); } catch (e) { console.warn('texture', name, e); }
+      });
+      t.needsUpdate = true;
+    });
+    return (arrays[suffix] = t);
+  }
+
+  // tiling grime / detail noise
+  let noiseCanvas = null;
+  function makeNoiseCanvas() {
+    if (noiseCanvas) return noiseCanvas;
+    const N = 256, c = mkCanvas(N, N), g = c.getContext('2d'), img = g.createImageData(N, N), d = img.data;
+    const wrap = (x, y, f) => { const px = x / N * f, py = y / N * f, xi = Math.floor(px), yi = Math.floor(py), fx = px - xi, fy = py - yi; const h = (i, j) => NT[(((i % f) + f) % f) | ((((j % f) + f) % f) << 8)]; const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy); return lerp(lerp(h(xi, yi), h(xi + 1, yi), u), lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), v); };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = (y * N + x) * 4;
+      d[i] = 255 * (wrap(x, y, 8) * 0.4 + wrap(x, y, 16) * 0.3 + wrap(x, y, 64) * 0.3);
+      d[i + 1] = 255 * (wrap(x, y, 32) * 0.55 + hash(x, y, 3) * 0.45);
+      d[i + 2] = 255 * wrap(x, y, 6); d[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return (noiseCanvas = c);
+  }
+  const noiseTexture = () => { const t = new THREE.CanvasTexture(makeNoiseCanvas()); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; };
+  const dataTex = (data, w, h) => { const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+  const whiteTex = () => dataTex(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  const worldUniforms = () => ({ uTime: { value: 0 }, uFog: { value: whiteTex() }, uMap: { value: new THREE.Vector2(1, 1) }, uNoise: { value: noiseTexture() } });
+  const FOG_GLSL = 'uniform sampler2D uFog; uniform vec2 uMap; vec3 applyFog(vec3 c, vec2 p){ float f = texture2D(uFog, p / uMap).r; float g = dot(c, vec3(0.3,0.55,0.15)); c = mix(vec3(g) * vec3(0.75,0.85,1.0), c, smoothstep(0.35, 0.95, f)); return c * mix(0.02, 1.0, f); }\n';
+
+  // shared material of every unit, building and prop: weathered paint, steel, concrete, cloth, rock
+  function batchMaterial(u) {
+    const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 1, envMapIntensity: 0.8 });
+    const maps = { uMetal: { value: tex('metal_c', '#606264') }, uRust: { value: tex('rust_c', '#4e2412') }, uConc: { value: tex('concrete_c', '#bababa') }, uRockT: { value: tex('rock_c', '#46443e') } };
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u, maps);
+      sh.vertexShader = 'attribute vec3 aCol; attribute vec4 aAux; attribute vec3 aAnim; attribute float aKind; attribute vec3 iTeam; attribute vec4 iState; uniform float uTime;\n' +
+        'varying vec3 vCol; varying vec4 vAux; varying vec3 vTeam; varying vec4 vState; varying vec3 vObj; varying vec3 vObjN; varying vec3 vWp; varying float vKind;\n' +
+        sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        vCol = aCol; vAux = aAux; vTeam = iTeam; vState = iState; vObj = position; vObjN = normal; vKind = aKind;
+        float ph = iState.w;
+        if (aAnim.x > 0.5) {
+          if (aAnim.x < 2.5) {
+            float ang = sin(ph) * 0.65 * (aAnim.x < 1.5 ? 1.0 : -1.0);
+            vec2 r = transformed.xy - aAnim.yz; float c = cos(ang), s = sin(ang);
+            transformed.xy = aAnim.yz + vec2(c * r.x - s * r.y, s * r.x + c * r.y);
+          } else if (aAnim.x < 3.5) { transformed.x += mod(ph * 0.11, aAnim.y); }
+          else if (aAnim.x < 4.5) {
+            float ang = -ph * 0.55; vec2 r = transformed.xy - aAnim.yz; float c = cos(ang), s = sin(ang);
+            transformed.xy = aAnim.yz + vec2(c * r.x - s * r.y, s * r.x + c * r.y);
+          } else if (aAnim.x < 5.5) {
+            float w = sin(uTime * 1.5 + instanceMatrix[3].x * 1.7 + instanceMatrix[3].z * 2.3) * 0.045;
+            transformed.x += w * transformed.y; transformed.z += w * 0.5 * transformed.y;
+          } else { transformed.z *= 1.0 + 0.16 * sin(ph); }
+        }
+        vec4 wp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          wp = instanceMatrix * wp;
+        #endif
+        vWp = (modelMatrix * wp).xyz;`);
+      sh.fragmentShader = 'varying vec3 vCol; varying vec4 vAux; varying vec3 vTeam; varying vec4 vState; varying vec3 vObj; varying vec3 vObjN; varying vec3 vWp; varying float vKind;\n' +
+        'uniform sampler2D uNoise, uMetal, uRust, uConc, uRockT; uniform float uTime; float gRough = 0.0; float gMetal = 0.0;\n' + FOG_GLSL +
+        sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        if (vState.z < 0.995) { float dn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dn > vState.z) discard; }
+        vec3 an = abs(vObjN);
+        bool flatTop = an.y > an.x && an.y > an.z;
+        vec2 pu = flatTop ? vObj.xz : (an.x > an.z ? vObj.zy : vObj.xy);
+        vec3 n1 = texture2D(uNoise, pu * 0.9 + vObj.y * 0.3).rgb;
+        vec3 n2 = texture2D(uNoise, pu * 3.3 + 0.37).rgb;
+        float team = vAux.w;
+        vec3 tc = mix(vec3(dot(vTeam, vec3(0.3, 0.55, 0.15))), vTeam, 0.85) * 0.62;
+        vec3 alb = mix(vCol, vCol * tc, team);
+        float k = floor(vKind + 0.5);
+        float rough = vAux.x, metal = vAux.y;
+        if (k < 0.5 || k == 4.0) {                       // painted armour and bare steel
+          float det = texture2D(uMetal, pu * 1.4).r / 0.38;
+          alb *= 0.35 + 0.65 * det;
+          if (k < 0.5) {
+            float camo = texture2D(uNoise, pu * 0.55 + vec2(vObj.y * 0.4, 0.2)).b;
+            alb *= mix(1.0, 0.58, smoothstep(0.56, 0.62, camo) * (1.0 - team));
+            vec2 pl = abs(fract(pu * vec2(3.1, 4.3) + vec2(0.17, 0.31)) - 0.5);
+            float line = smoothstep(0.462, 0.49, max(pl.x, pl.y));
+            alb *= 1.0 - line * 0.45;
+            alb += vCol * line * 0.0;
+          }
+          float wear = smoothstep(0.64, 0.74, n1.r * 0.6 + n2.g * 0.45);
+          vec3 rust = texture2D(uRust, pu * 1.1).rgb;
+          alb = mix(alb, rust * rust * 1.4, wear * (k < 0.5 ? 0.75 : 0.5));
+          rough = mix(rough + (n2.g - 0.5) * 0.35, 0.9, wear); metal = mix(metal, 0.25, wear);
+          float chip = smoothstep(0.8, 0.86, n2.r * 0.55 + n2.g * 0.45);
+          alb = mix(alb, vec3(0.24, 0.23, 0.21), chip * 0.6); metal = mix(metal, 0.85, chip);
+        } else if (k == 1.0 || k == 7.0) {               // concrete and brick, streaked with rain grime
+          float det = texture2D(uConc, pu * 0.85).r / 0.73;
+          alb *= 0.15 + 0.85 * det * det;
+          if (k == 7.0 && !flatTop) {
+            vec2 b = pu * vec2(6.5, 13.0); b.x += step(1.0, mod(b.y, 2.0)) * 0.5;
+            vec2 f = fract(b);
+            alb *= (f.x < 0.07 || f.y < 0.13) ? 0.55 : 0.82 + 0.36 * fract(sin(dot(floor(b), vec2(12.9, 78.2))) * 437.5);
+          }
+          if (!flatTop) { float streak = texture2D(uNoise, vec2(pu.x * 2.7, pu.y * 0.16)).r; alb *= 1.0 - smoothstep(0.5, 0.75, streak) * 0.42; }
+          alb *= 0.72 + 0.5 * n1.r;
+          rough = 0.93; metal = 0.0;
+        } else if (k == 2.0) {                           // rock
+          vec3 r = texture2D(uRockT, pu * 0.9).rgb;
+          alb *= 0.28 + r * r * 5.5; rough = 0.96;
+        } else if (k == 3.0) {                           // uniform cloth
+          alb *= mix(1.0, 0.55, smoothstep(0.54, 0.6, texture2D(uNoise, pu * 1.9 + vObj.y).b) * (1.0 - team));
+          alb *= 0.75 + 0.45 * n2.g; rough = 0.95; metal = 0.0;
+        } else if (k == 6.0) {                           // wood and bark
+          alb *= 0.6 + 0.8 * texture2D(uNoise, vec2((vObj.x + vObj.z) * 7.0, vObj.y * 0.7)).g;
+        } else alb *= 0.8 + 0.3 * n1.r;
+        // dust and mud climbing from the ground, contact occlusion, shaded undersides
+        if (k != 8.0) {
+          float low = 1.0 - smoothstep(0.02, 0.3, vWp.y + (n1.r - 0.5) * 0.2);
+          alb = mix(alb, vec3(0.09, 0.068, 0.043) * (0.6 + n2.g), low * (flatTop ? 0.25 : 0.55));
+          alb *= mix(0.45 + 0.55 * smoothstep(-0.02, 0.36, vWp.y), 1.0, smoothstep(0.7, 0.95, vObjN.y) * 0.85);
+          alb *= 0.88 + 0.12 * clamp(vObjN.y + 0.5, 0.0, 1.0);
+        }
+        float chr = vState.x;
+        alb = mix(alb, vec3(0.014, 0.011, 0.009) * (0.4 + 1.6 * n2.g), chr);
+        gRough = clamp(rough + chr * 0.3, 0.06, 1.0); gMetal = metal * (1.0 - chr * 0.7);
+        diffuseColor.rgb = alb;`)
+          .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
+          .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gMetal;')
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * vAux.z * (1.0 - chr);
+        if (chr > 0.5) totalEmissiveRadiance += vec3(3.0, 0.6, 0.06) * smoothstep(0.66, 0.8, n2.r * n1.g * 1.7) * (0.6 + 0.4 * sin(uTime * 7.0 + vObj.x * 23.0)) * (chr - 0.5) * 1.6;
+        float gl = vState.y;
+        if (gl > 0.5) {
+          if (gl < 1.5) totalEmissiveRadiance += vec3(1.6, 0.75, 0.12) * (0.55 + 0.45 * sin(uTime * 8.0 + vObj.y * 30.0));
+          else if (gl < 2.5) totalEmissiveRadiance += vec3(2.2, 3.2, 3.8);
+          else if (gl < 3.5) { totalEmissiveRadiance += vec3(0.2, 1.0, 0.15) * 0.8; }
+          else if (gl < 4.5) { totalEmissiveRadiance += vec3(1.2, 0.08, 0.02); }
+          else { totalEmissiveRadiance += vec3(0.1, 0.35, 0.6) * (0.7 + n2.g); }
+        }`)
+          .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = applyFog(gl_FragColor.rgb, vWp.xz);');
+    };
+    return m;
+  }
+
+  // alpha-cut foliage: double sided, lit by the canopy normal, sways in the wind
+  function leafMaterial(u) {
+    const m = new THREE.MeshStandardMaterial({ map: tex('needles'), alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, roughness: 0.92, metalness: 0, envMapIntensity: 0.6 });
+    m.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = 'varying vec3 vWp; uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        float w = sin(uTime * 1.6 + instanceMatrix[3].x * 1.7 + instanceMatrix[3].z * 2.3 + position.y * 2.0) * 0.03;
+        transformed.x += w * transformed.y; transformed.z += w * 0.6 * transformed.y;
+        vWp = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;`);
+      sh.fragmentShader = 'varying vec3 vWp;\n' + FOG_GLSL + sh.fragmentShader
+        .replace('#include <map_fragment>', '#include <map_fragment>\n { float l = dot(diffuseColor.rgb, vec3(0.3,0.55,0.15)); diffuseColor.rgb = mix(vec3(l), diffuseColor.rgb, 0.7) * vec3(0.95, 1.0, 0.85); }')
+        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
+        .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = applyFog(gl_FragColor.rgb, vWp.xz);');
+    };
+    return m;
+  }
+
+  // instanced draw list for one geometry
+  class Batch {
+    constructor(scene, geo, material, shadows) {
+      this.scene = scene; this.base = geo; this.material = material; this.shadows = shadows !== false; this.mesh = null; this.n = 0;
+      this.alloc(16);
+    }
+    alloc(cap) {
+      const g = new THREE.BufferGeometry();
+      for (const k in this.base.attributes) g.setAttribute(k, this.base.attributes[k]);
+      const team = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3), state = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+      team.setUsage(THREE.DynamicDrawUsage); state.setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('iTeam', team); g.setAttribute('iState', state);
+      const mesh = new THREE.InstancedMesh(g, this.material, cap);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false; mesh.castShadow = this.shadows; mesh.receiveShadow = true; mesh.visible = false; mesh.count = 0;
+      const old = this.mesh;
+      if (old) {
+        mesh.instanceMatrix.array.set(old.instanceMatrix.array);
+        team.array.set(old.geometry.attributes.iTeam.array); state.array.set(old.geometry.attributes.iState.array);
+        this.scene.remove(old); old.dispose();
+      }
+      this.scene.add(mesh); this.mesh = mesh; this.cap = cap;
+      this.team = team; this.state = state;
+    }
+    add(matrix, team, chr, glow, alpha, phase) {
+      if (this.n >= this.cap) this.alloc(this.cap * 2);
+      const i = this.n++;
+      this.mesh.instanceMatrix.array.set(matrix.elements, i * 16);
+      const t = this.team.array, s = this.state.array;
+      t[i * 3] = team.r; t[i * 3 + 1] = team.g; t[i * 3 + 2] = team.b;
+      s[i * 4] = chr || 0; s[i * 4 + 1] = glow || 0; s[i * 4 + 2] = alpha == null ? 1 : alpha; s[i * 4 + 3] = phase || 0;
+    }
+    flush() {
+      const n = this.n, m = this.mesh;
+      m.count = n; m.visible = n > 0;
+      if (!n) return;
+      for (const [a, k] of [[m.instanceMatrix, 16], [this.team, 3], [this.state, 4]]) {
+        if (a.clearUpdateRanges) { a.clearUpdateRanges(); a.addUpdateRange(0, n * k); }
+        a.needsUpdate = true;
+      }
+    }
+  }
+
+  // sky-lit environment so metals have something to reflect
+  function makeEnv(renderer) {
+    const sc = new THREE.Scene();
+    sc.add(new THREE.Mesh(new THREE.SphereGeometry(20, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: `varying vec3 d; void main(){ float y = d.y;
+        vec3 c = mix(vec3(0.16,0.13,0.1), vec3(0.72,0.7,0.66), smoothstep(-0.2, 0.1, y));
+        c = mix(c, vec3(0.22,0.27,0.34), smoothstep(0.1, 0.9, y));
+        c += vec3(5.0,3.6,2.2) * pow(max(dot(d, normalize(vec3(-0.6,0.75,0.45))), 0.0), 40.0);
+        c += vec3(0.7,0.9,1.2) * pow(max(dot(d, normalize(vec3(0.7,0.35,-0.4))), 0.0), 8.0);
+        gl_FragColor = vec4(c, 1.0); }`,
+    })));
+    const pm = new THREE.PMREMGenerator(renderer);
+    const t = pm.fromScene(sc, 0.02).texture;
+    pm.dispose();
+    return t;
+  }
+
+  // ---------------------------------------------------------------- particles
+  // 4x4 atlas of soft-lit smoke, turbulent flame and ground marks
+  const F = { glow: 0, smoke: 1, ring: 2, streak: 3, flame: 4, splat: 5, scorch: 6, crater: 7, box: 8, team: 9, smoke2: 10, smoke3: 11, flame2: 12, flame3: 13, aura: 14, star: 15 };
+  const SMOKES = [F.smoke, F.smoke2, F.smoke3], FLAMES = [F.flame, F.flame2, F.flame3];
+  function makeAtlas() {
+    const N = 256, c = mkCanvas(N * 4, N * 4), g = c.getContext('2d');
+    const img = g.createImageData(N, N), d = img.data;
+    const cell = (idx, fn) => {
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const u = (x + 0.5) / N * 2 - 1, v = (y + 0.5) / N * 2 - 1, r = Math.hypot(u, v), o = fn(u, v, r, x, y), i = (y * N + x) * 4;
+        const edge = 1 - smooth(0.9, 1, Math.max(Math.abs(u), Math.abs(v)));
+        d[i] = d[i + 1] = d[i + 2] = clamp(o[0], 0, 1) * 255; d[i + 3] = clamp(o[1] * edge, 0, 1) * 255;
+      }
+      g.putImageData(img, (idx % 4) * N, Math.floor(idx / 4) * N);
+    };
+    // billowing puff: a cluster of noisy balls, lit from the upper left
+    const puff = (seed) => {
+      const balls = [];
+      for (let i = 0; i < 11; i++) { const a = hash(i, seed) * TAU, q = hash(i, seed, 2) * 0.48; balls.push([Math.cos(a) * q, Math.sin(a) * q, 0.24 + hash(i, seed, 3) * 0.24]); }
+      const dens = (u, v) => {
+        const wu = u + (fbm(u * 4.1 + seed, v * 4.1) - 0.5) * 0.34, wv = v + (fbm(u * 4.1, v * 4.1 + seed * 7) - 0.5) * 0.34;
+        let h = 0;
+        for (const b of balls) { const k = 1 - ((wu - b[0]) * (wu - b[0]) + (wv - b[1]) * (wv - b[1])) / (b[2] * b[2]); if (k > 0) h = Math.max(h, Math.sqrt(k) * b[2]); }
+        return h;
+      };
+      return (u, v) => {
+        const h = dens(u, v), lit = (h - dens(u - 0.06, v - 0.08)) * 3.2;
+        const n = fbm(u * 9 + seed, v * 9 + 3);
+        return [0.55 + lit + (n - 0.5) * 0.55 - v * 0.14, smooth(0.0, 0.22, h) * (0.62 + n * 0.6)];
+      };
+    };
+    const flame = (seed) => (u, v, r) => {
+      const wu = u + (fbm(u * 3 + seed, v * 3) - 0.5) * 0.7, wv = v + (fbm(u * 3, v * 3 + seed) - 0.5) * 0.7;
+      const turb = Math.abs(fbm(wu * 5 + seed * 3, wv * 5) - 0.5) * 2, body = smooth(0.92, 0.1, Math.hypot(wu, wv) + turb * 0.32);
+      return [0.22 + Math.pow(body, 2) * (1.15 - turb * 1.5), body * smooth(1, 0.7, r)];
+    };
+    cell(F.glow, (u, v, r) => [1, Math.pow(Math.max(0, 1 - r), 2.2)]);
+    cell(F.smoke, puff(3)); cell(F.smoke2, puff(17)); cell(F.smoke3, puff(29));
+    cell(F.ring, (u, v, r) => [1, Math.exp(-Math.pow((r - 0.8) / 0.06, 2)) + Math.max(0, 0.18 - Math.abs(r - 0.68)) * 0.8]);
+    cell(F.streak, (u, v) => [1, Math.pow(Math.max(0, 1 - Math.abs(v)), 2.4) * Math.pow(Math.max(0, 1 - Math.abs(u)), 0.55)]);
+    cell(F.flame, flame(31)); cell(F.flame2, flame(57)); cell(F.flame3, flame(83));
+    cell(F.splat, (u, v, r) => { const n = fbm(u * 4 + 2, v * 4 + 44); return [0.75 + n * 0.4, smooth(0.55, 0.4, r + (0.5 - n) * 1.5) + (noise(u * 11, v * 11) > 0.76 && r < 0.95 ? 1 : 0)]; });
+    cell(F.scorch, (u, v, r) => { const n = fbm(u * 4 + 61, v * 4 + 3), an = Math.atan2(v, u), rays = noise(an * 7, 3) * 0.3; return [0.25 + n * 0.5, smooth(0.98, 0.15, r + (0.5 - n) * 0.9 - rays + 0.12) * 0.93]; });
+    cell(F.crater, (u, v, r) => { const n = fbm(u * 5 + 12, v * 5 + 70), rr = r + (0.5 - n) * 0.35; const rim = Math.exp(-Math.pow((rr - 0.58) / 0.1, 2)); return [0.1 + rim * (0.75 - v * 0.6 - u * 0.3) + smooth(0.6, 1, rr) * 0.25, smooth(0.98, 0.55, rr)]; });
+    cell(F.box, (u, v) => { const qx = Math.max(Math.abs(u) - 0.5, 0), qy = Math.max(Math.abs(v) - 0.5, 0); return [1, Math.pow(Math.max(0, 1 - Math.hypot(qx, qy) / 0.46), 1.6)]; });
+    cell(F.team, (u, v, r) => [1, Math.exp(-Math.pow((r - 0.8) / 0.055, 2)) + 0.16 * smooth(0.8, 0.5, r)]);
+    cell(F.aura, (u, v, r) => { const a = Math.atan2(v, u), dash = Math.abs(Math.sin(a * 18)) > 0.55 ? 1 : 0; return [1, Math.exp(-Math.pow((r - 0.9) / 0.016, 2)) + Math.exp(-Math.pow((r - 0.82) / 0.012, 2)) * dash * 0.8 + smooth(0.55, 0.9, r) * smooth(0.93, 0.88, r) * 0.16]; });
+    cell(F.star, (u, v, r) => [1, Math.max(0, 1 - r) * 0.5 + Math.pow(Math.max(0, 1 - Math.abs(u) * 9), 2) * Math.max(0, 1 - Math.abs(v)) + Math.pow(Math.max(0, 1 - Math.abs(v) * 9), 2) * Math.max(0, 1 - Math.abs(u))]);
+    const t = new THREE.CanvasTexture(c);
+    t.flipY = false; t.anisotropy = 4;
+    return t;
+  }
+
+  // camera-facing, velocity-stretched or ground-flat textured quads
+  class Sprites {
+    constructor(scene, atlas, u, cap, additive, order) {
+      const g = new THREE.InstancedBufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      const mk = (name, n) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * n), n); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; };
+      this.pos = mk('iPos', 3); this.axis = mk('iAxis', 3); this.dim = mk('iDim', 4); this.col = mk('iCol', 4);
+      const m = new THREE.ShaderMaterial({
+        uniforms: { uAtlas: { value: atlas }, uFog: u.uFog, uMap: u.uMap, uAdd: { value: additive ? 1 : 0 } },
+        transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `attribute vec3 iPos; attribute vec3 iAxis; attribute vec4 iDim; attribute vec4 iCol;
+          uniform sampler2D uFog; uniform vec2 uMap; varying vec2 vUv; varying vec4 vCol;
+          void main(){
+            float frame = iDim.w; float mode = floor(frame / 16.0); frame = mod(frame, 16.0);
+            bool nofog = mode >= 4.0; if (nofog) mode -= 4.0;
+            float c = cos(iDim.z), s = sin(iDim.z);
+            vec2 q = position.xy;
+            vec4 mv;
+            if (mode > 1.5) {
+              vec2 p = q * iDim.xy; vec3 w = iPos + vec3(c * p.x - s * p.y, 0.0, s * p.x + c * p.y);
+              mv = viewMatrix * vec4(w, 1.0);
+            } else if (mode > 0.5) {
+              vec3 a = (viewMatrix * vec4(iAxis, 0.0)).xyz;
+              vec2 d = length(a.xy) > 1e-5 ? normalize(a.xy) : vec2(1.0, 0.0);
+              mv = viewMatrix * vec4(iPos + iAxis * q.x, 1.0); mv.xy += vec2(-d.y, d.x) * q.y * iDim.y + d * q.x * iDim.y;
+              mv.z += 0.2;
+            } else {
+              vec2 p = q * iDim.xy; mv = viewMatrix * vec4(iPos, 1.0);
+              mv.xy += vec2(c * p.x - s * p.y, s * p.x + c * p.y); mv.z += min(iDim.y * 0.5, 2.5);
+            }
+            vec2 cell = vec2(mod(frame, 4.0), floor(frame / 4.0));
+            vUv = (cell + vec2(q.x + 0.5, 0.5 - q.y)) / vec2(4.0, 4.0);
+            vCol = iCol;
+            if (!nofog) { float f = texture2D(uFog, iPos.xz / uMap).r; vCol.a *= smoothstep(0.3, 0.9, f) * (mode > 1.5 ? 1.0 : 1.0) + (mode > 1.5 ? f * 0.3 : 0.0); }
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: `uniform sampler2D uAtlas; varying vec2 vUv; varying vec4 vCol;
+          void main(){ vec4 t = texture2D(uAtlas, vUv); float a = t.a * min(vCol.a, 1.0); if (a < 0.004) discard; gl_FragColor = vec4(vCol.rgb * t.r, a); }`,
+      });
+      const mesh = new THREE.Mesh(g, m);
+      mesh.frustumCulled = false; mesh.renderOrder = order; mesh.visible = false;
+      scene.add(mesh);
+      this.mesh = mesh; this.geo = g; this.cap = cap; this.n = 0;
+    }
+    // w,h in tiles; mode 0 billboard, 1 stretched along (ax,ay,az), 2 flat on ground; +4 ignores fog
+    add(x, y, z, w, h, rot, frame, r, g, b, a, mode, ax, ay, az) {
+      if (this.n >= this.cap || a <= 0) return;
+      const i = this.n++, p = this.pos.array, q = this.axis.array, d = this.dim.array, c = this.col.array;
+      p[i * 3] = x; p[i * 3 + 1] = y; p[i * 3 + 2] = z;
+      q[i * 3] = ax || 0; q[i * 3 + 1] = ay || 0; q[i * 3 + 2] = az || 0;
+      d[i * 4] = w; d[i * 4 + 1] = h; d[i * 4 + 2] = rot; d[i * 4 + 3] = frame + 16 * (mode || 0);
+      c[i * 4] = r; c[i * 4 + 1] = g; c[i * 4 + 2] = b; c[i * 4 + 3] = a;
+    }
+    // glowing line between two points
+    line(x0, y0, z0, x1, y1, z1, width, r, g, b, a, mode) {
+      this.add((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, width, width, 0, F.streak, r, g, b, a, mode || 1, x1 - x0, y1 - y0, z1 - z0);
+    }
+    flush() {
+      const n = this.n;
+      this.geo.instanceCount = n; this.mesh.visible = n > 0;
+      if (!n) return;
+      for (const [a, k] of [[this.pos, 3], [this.axis, 3], [this.dim, 4], [this.col, 4]]) {
+        if (a.clearUpdateRanges) { a.clearUpdateRanges(); a.addUpdateRange(0, n * k); }
+        a.needsUpdate = true;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- post processing: bloom, tone map, grade
+  function makePost(gl) {
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const scene = new THREE.Scene();
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    const quad = new THREE.Mesh(tri); quad.frustumCulled = false; scene.add(quad);
+    const VS = 'varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+    const mk = (fs, uniforms, extra) => new THREE.ShaderMaterial(Object.assign({ vertexShader: VS, fragmentShader: fs, uniforms, depthTest: false, depthWrite: false }, extra));
+    const down = mk(`uniform sampler2D tSrc; uniform vec2 px; uniform float thresh; varying vec2 vUv;
+      void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 4.0;
+        c += texture2D(tSrc, vUv + px * vec2(-1.0,-1.0)).rgb + texture2D(tSrc, vUv + px * vec2(1.0,-1.0)).rgb + texture2D(tSrc, vUv + px * vec2(-1.0,1.0)).rgb + texture2D(tSrc, vUv + px).rgb;
+        c /= 8.0;
+        if (thresh > 0.0) { float l = max(c.r, max(c.g, c.b)); c *= max(l - thresh, 0.0) / max(l, 1e-4); c = min(c, vec3(8.0)); }
+        gl_FragColor = vec4(c, 1.0); }`, { tSrc: { value: null }, px: { value: new THREE.Vector2() }, thresh: { value: 0 } });
+    const up = mk(`uniform sampler2D tSrc; uniform vec2 px; varying vec2 vUv;
+      void main(){ vec3 c = texture2D(tSrc, vUv + px * vec2(-1.0,0.0)).rgb + texture2D(tSrc, vUv + px * vec2(1.0,0.0)).rgb + texture2D(tSrc, vUv + px * vec2(0.0,-1.0)).rgb + texture2D(tSrc, vUv + px * vec2(0.0,1.0)).rgb;
+        gl_FragColor = vec4(c * 0.25, 1.0); }`, { tSrc: { value: null }, px: { value: new THREE.Vector2() } }, { blending: THREE.AdditiveBlending, transparent: true });
+    const comp = mk(`uniform sampler2D tScene; uniform sampler2D tBloom; uniform float bloom; uniform float flash; uniform float time; varying vec2 vUv;
+      vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+      void main(){
+        vec3 c = texture2D(tScene, vUv).rgb + texture2D(tBloom, vUv).rgb * bloom;
+        c = aces(c * 1.04);
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c = mix(vec3(l), c, 0.84);
+        c *= mix(vec3(0.9, 0.99, 1.08), vec3(1.07, 1.0, 0.9), smoothstep(0.02, 0.55, l));
+        c = pow(max(c, 0.0), vec3(1.0 / 2.2));
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.3);
+        vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * 0.72;
+        c = mix(c, vec3(1.0, 0.93, 0.8), flash);
+        c += (fract(sin(dot(vUv * 1000.0 + fract(time), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 55.0;
+        gl_FragColor = vec4(c, 1.0); }`, { tScene: { value: null }, tBloom: { value: null }, bloom: { value: 0.75 }, flash: { value: 0 }, time: { value: 0 } });
+    let main = null, mips = [];
+    const rt = (w, h, o) => new THREE.WebGLRenderTarget(w, h, Object.assign({ type: THREE.HalfFloatType, depthBuffer: false }, o));
+    const pass = (mat_, target) => { quad.material = mat_; gl.setRenderTarget(target); gl.render(scene, cam); };
+    return {
+      comp,
+      resize(w, h, samples) {
+        if (main) main.dispose();
+        for (const m of mips) m.dispose();
+        main = rt(w, h, { depthBuffer: true, samples });
+        mips = [];
+        for (let i = 1; i <= 4; i++) mips.push(rt(Math.max(1, w >> i), Math.max(1, h >> i)));
+      },
+      get target() { return main; },
+      render(time, flash, levels) {
+        let src = main;
+        gl.autoClear = false;
+        for (let i = 0; i < levels; i++) {
+          down.uniforms.tSrc.value = src.texture; down.uniforms.px.value.set(1 / src.width, 1 / src.height); down.uniforms.thresh.value = i ? 0 : 0.95;
+          pass(down, mips[i]); src = mips[i];
+        }
+        for (let i = levels - 1; i > 0; i--) {
+          up.uniforms.tSrc.value = mips[i].texture; up.uniforms.px.value.set(1 / mips[i].width, 1 / mips[i].height);
+          pass(up, mips[i - 1]);
+        }
+        comp.uniforms.tScene.value = main.texture; comp.uniforms.tBloom.value = mips[0].texture; comp.uniforms.flash.value = flash; comp.uniforms.time.value = time;
+        comp.uniforms.bloom.value = 0.95 / Math.max(1, levels - 1);
+        pass(comp, null);
+        gl.autoClear = true;
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------- icons: rendered 3D portraits
+  let iconGl = null, iconScene, iconCam, iconMat, iconDead = false;
+  const iconCache = new Map(), iconBatches = new Map();
+  onTextures(() => iconCache.clear());
+  function renderIcon(type, px, color) {
+    const key = type + '|' + px + '|' + color;
+    let out = iconCache.get(key);
+    if (out) return out;
+    if (!iconGl) {
+      const cv = mkCanvas(px, px);
+      iconGl = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+      iconGl.toneMapping = THREE.ACESFilmicToneMapping; iconGl.toneMappingExposure = 1.65;
+      iconScene = new THREE.Scene(); iconScene.environment = makeEnv(iconGl);
+      const sun = new THREE.DirectionalLight(0xffe4c0, 3.2); sun.position.set(1, 2, 2.2); iconScene.add(sun);
+      const rim = new THREE.DirectionalLight(0x78b4ff, 2.2); rim.position.set(-2, 1.2, -1.5); iconScene.add(rim);
+      iconScene.add(new THREE.HemisphereLight(0xbcd4ff, 0x503c2c, 0.9));
+      iconCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+      iconMat = batchMaterial(worldUniforms());
+      cv.addEventListener('webglcontextlost', () => { iconDead = true; });
+    }
+    iconGl.setSize(px, px, false);
+    const d = MC.DEFS[type], team = new THREE.Color(color);
+    const list = [];
+    const put = (id, matrix) => {
+      for (const p of model(id).parts) {
+        const k = id + '#' + model(id).parts.indexOf(p);
+        let b = iconBatches.get(k);
+        if (!b) { b = new Batch(iconScene, p.geo, iconMat, false); iconBatches.set(k, b); }
+        const mm = new THREE.Matrix4().makeTranslation(p.pivot[0], p.pivot[1], p.pivot[2]).premultiply(matrix);
+        b.n = 0; b.add(mm, team, 0, 0, 1, 0); b.flush(); list.push(b);
+      }
+    };
+    const I = new THREE.Matrix4();
+    if (d.role === 'wall') { const e = d.faction === 'ember' ? 'e' : 'm'; put('wallpost:' + e, I); put('wallarm:' + e, I); }
+    else put(type, I);
+    const box = new THREE.Box3();
+    for (const b of list) { const tmp = b.base.boundingBox.clone(); const m4 = new THREE.Matrix4(); b.mesh.getMatrixAt(0, m4); box.union(tmp.applyMatrix4(m4)); }
+    const c = box.getCenter(new THREE.Vector3());
+    const yaw = d.kind === 'building' ? 0.55 : 0.75, pitch = 0.55;
+    const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    iconCam.position.copy(c).addScaledVector(dir, 20); iconCam.lookAt(c); iconCam.updateMatrixWorld();
+    let half = 0.1;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < 8; i++) { v.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(iconCam.matrixWorldInverse); half = Math.max(half, Math.abs(v.x), Math.abs(v.y)); }
+    half *= d.kind === 'building' ? 0.98 : 0.93;
+    iconCam.left = -half; iconCam.right = half; iconCam.top = half; iconCam.bottom = -half; iconCam.updateProjectionMatrix();
+    iconGl.render(iconScene, iconCam);
+    for (const b of list) b.mesh.visible = false;
+    out = mkCanvas(px, px);
+    out.getContext('2d').drawImage(iconGl.domElement, 0, 0);
+    iconCache.set(key, out);
+    return out;
+  }
+  const art3d = {
+    icon(type, ctx, size, color) {
+      const d = MC.DEFS && MC.DEFS[type];
+      if (!d || iconDead) return ART2D.icon(type, ctx, size, color);
+      try {
+        const k = Math.min(2.5, globalThis.devicePixelRatio || 1);
+        const img = renderIcon(type, Math.max(32, Math.round(size * k)), color || '#3fa9f5');
+        ctx.drawImage(img, 0, 0, size, size);
+      } catch (e) { console.warn('3d icon', type, e); iconDead = true; ART2D.icon(type, ctx, size, color); }
+    },
+  };
+
+  // ---------------------------------------------------------------- map themes, terrain, water
+  const NEUTRAL = '#a89f8c';
+  const WATER_Y = -0.18;
+  const TER = () => MC.TERRAIN || { GRASS: 0, SAND: 1, WATER: 2, ROCK: 3, ROAD: 4, BRIDGE: 5, TREE: 6 };
+  // base: ground layer index, tint and saturation of that layer; hex colours feed water and minimap
+  const themeOf = (map) => {
+    const s = String((map && map.theme) || '').toLowerCase();
+    if (/snow|winter|frost|ice/.test(s)) return { base: 5, tint: [0.62, 0.66, 0.72], sat: 0.6, grass: '#96a0a4', sand: '#8d8a84', water: '#243a46', deep: '#0b1620', road: '#4d4c4e', rock: '#62676e' };
+    if (/desert|sand|dune|canyon/.test(s)) return { base: 2, tint: [1.0, 0.82, 0.58], sat: 0.85, grass: '#9c7f52', sand: '#a08860', water: '#274a4c', deep: '#0b2026', road: '#5e5348', rock: '#7a5842' };
+    return { base: 0, tint: [0.52, 0.6, 0.46], sat: 0.76, grass: '#484c30', sand: '#75654a', water: '#213c49', deep: '#0a161f', road: '#46433e', rock: '#5a5750' };
+  };
+  const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+
+  function indicator(map, test) {
+    const W = map.width, H = map.height, a = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) a[i] = test(map.terrain[i]) ? 1 : 0;
+    return (x, y) => { // bilinear, tile centres at +0.5
+      const fx = clamp(x - 0.5, 0, W - 1.001), fy = clamp(y - 0.5, 0, H - 1.001), xi = fx | 0, yi = fy | 0, u = fx - xi, v = fy - yi, i = yi * W + xi;
+      return lerp(lerp(a[i], a[i + 1], u), lerp(a[i + W], a[i + W + 1], u), v);
+    };
+  }
+  function fields(map) {
+    const K = TER();
+    const water = indicator(map, (t) => t === K.WATER || t === K.BRIDGE);
+    const rock = indicator(map, (t) => t === K.ROCK);
+    const wf = (x, y) => water(x + (noise(x * 1.3, y * 1.3) - 0.5) * 0.5, y + (noise(x * 1.3 + 40, y * 1.3) - 0.5) * 0.5);
+    const height = (x, y) => {
+      const w = wf(x, y), r = rock(x, y);
+      let h = (fbm(x * 0.9, y * 0.9) - 0.5) * 0.045;
+      h -= smooth(0.3, 0.78, w) * 0.72;
+      if (r > 0.2) h += smooth(0.36, 0.78, r) * (0.3 + noise(x * 2.1, y * 2.1) * 0.35 + noise(x * 5.3, y * 5.3) * 0.12);
+      return h;
+    };
+    return { water, rock, wf, height };
+  }
+
+  // control maps: where each ground layer goes (splat) and the large-scale colour variation (tint)
+  function paintGround(map, th, fl) {
+    const W = map.width, H = map.height, K = TER(), P = Math.max(6, Math.floor(768 / Math.max(W, H)));
+    const w_ = W * P, h_ = H * P, splat = new Uint8Array(w_ * h_ * 4), tint = new Uint8Array(w_ * h_ * 4);
+    const sand = indicator(map, (t) => t === K.SAND), road = indicator(map, (t) => t === K.ROAD), tree = indicator(map, (t) => t === K.TREE);
+    for (let py = 0; py < h_; py++) for (let px = 0; px < w_; px++) {
+      const x = (px + 0.5) / P, y = (py + 0.5) / P, i = (py * w_ + px) * 4;
+      const wx = x + (fbm(x * 1.6, y * 1.6) - 0.5) * 0.9, wy = y + (fbm(x * 1.6 + 33, y * 1.6 + 11) - 0.5) * 0.9;
+      const rk = fl.rock(wx, wy), w = fl.wf(x, y);
+      let dirt = smooth(0.56, 0.8, fbm(x * 0.42 + 9, y * 0.42 + 91)) * 0.85;
+      dirt = Math.max(dirt, smooth(0.1, 0.7, tree(wx, wy)) * 0.6, smooth(0.08, 0.4, rk) * 0.9);
+      const rd = road(x + (wx - x) * 0.22, y + (wy - y) * 0.22);
+      dirt = Math.max(dirt, smooth(0.15, 0.42, rd));
+      const sd = Math.max(smooth(0.3, 0.7, sand(wx, wy)), smooth(0.08, 0.28, w));
+      splat[i] = clamp(dirt, 0, 1) * 255; splat[i + 1] = sd * 255; splat[i + 2] = smooth(0.42, 0.56, rd) * 255; splat[i + 3] = smooth(0.3, 0.62, rk) * 255;
+      let shade = 0.78 + fbm(x * 0.19 + 4, y * 0.19 + 2) * 0.5;
+      shade *= 1 - smooth(0.56, 0.7, fbm(x * 0.37 + 51, y * 0.37 + 7)) * 0.25;
+      shade *= 1 - smooth(0.26, 0.5, w) * 0.4;
+      shade *= 1 - smooth(0.2, 0.9, tree(x, y)) * 0.25;
+      const dry = smooth(0.46, 0.7, fbm(x * 0.13 + 70, y * 0.13 + 30));
+      tint[i] = clamp(shade * (1 + dry * 0.22), 0, 2) * 127; tint[i + 1] = clamp(shade * (1 + dry * 0.04), 0, 2) * 127; tint[i + 2] = clamp(shade * (1 - dry * 0.08), 0, 2) * 127; tint[i + 3] = 255;
+    }
+    return { splat: dataTex(splat, w_, h_), tint: dataTex(tint, w_, h_) };
+  }
+
+  function buildTerrain(map, th, fl, u) {
+    const group = new THREE.Group(), W = map.width, H = map.height;
+    const ctl = paintGround(map, th, fl);
+    const mat_ = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0, envMapIntensity: 0.6 });
+    const tu = { uAlb: { value: layerArray('c', true) }, uNrm: { value: layerArray('n', false) }, uSplat: { value: ctl.splat }, uTint: { value: ctl.tint }, uBase: { value: th.base }, uBaseTint: { value: new THREE.Color().setRGB(...th.tint) }, uSat: { value: th.sat } };
+    mat_.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u, tu);
+      sh.vertexShader = 'varying vec3 vWp; varying vec3 vWn;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.0)).xyz; vWn = normal;');
+      sh.fragmentShader = `precision highp sampler2DArray;
+        varying vec3 vWp; varying vec3 vWn; uniform sampler2D uNoise, uSplat, uTint; uniform sampler2DArray uAlb, uNrm; uniform float uBase, uSat; uniform vec3 uBaseTint; vec2 gBump = vec2(0.0);
+        ` + FOG_GLSL + sh.fragmentShader
+        .replace('#include <map_fragment>', `
+        vec2 uv = vWp.xz * 0.3, dx = dFdx(uv), dy = dFdy(uv);
+        vec4 sp = texture2D(uSplat, vWp.xz / uMap);
+        float nz = texture2D(uNoise, vWp.xz * 0.37).r - 0.5;
+        vec3 col = textureGrad(uAlb, vec3(uv, uBase), dx, dy).rgb * uBaseTint;
+        vec3 far = textureGrad(uAlb, vec3(uv * 0.23 + 0.41, uBase), dx * 0.23, dy * 0.23).rgb * uBaseTint;
+        col = mix(col, far, 0.38);
+        vec3 nrm = textureGrad(uNrm, vec3(uv, uBase), dx, dy).xyz * 2.0 - 1.0;
+        #define LAYER(W, L, SC, TINT) { float w_ = W; if (w_ > 0.005) { vec2 q = uv * SC; vec3 c = textureGrad(uAlb, vec3(q, L), dx * SC, dy * SC).rgb; float k = smoothstep(0.18, 0.86, w_ + nz * 0.5 + (c.g - 0.12) * 0.6) * min(1.0, w_ * 4.0); col = mix(col, c * TINT, k); nrm = mix(nrm, textureGrad(uNrm, vec3(q, L), dx * SC, dy * SC).xyz * 2.0 - 1.0, k); } }
+        LAYER(sp.r * 0.92, 1.0, 1.15, vec3(0.95, 1.05, 1.0))
+        LAYER(sp.g, 2.0, 1.0, vec3(0.72, 0.66, 0.55))
+        LAYER(sp.a, 3.0, 0.8, vec3(1.25))
+        LAYER(sp.b, 4.0, 1.3, vec3(1.0))
+        float cliff = max(smoothstep(0.93, 0.7, vWn.y), smoothstep(0.14, 0.45, vWp.y));
+        if (cliff > 0.0) {
+          vec2 q = vec2((vWp.x + vWp.z) * 0.42, vWp.y * 0.9);
+          col = mix(col, texture(uAlb, vec3(q, 3.0)).rgb * (0.9 + vWp.y * 0.8) * 1.3, cliff);
+        }
+        col *= texture2D(uTint, vWp.xz / uMap).rgb * 2.0;
+        float lum = dot(col, vec3(0.25, 0.6, 0.15));
+        diffuseColor.rgb = mix(vec3(lum), col, uSat);
+        gBump = nrm.xy;`)
+        .replace('#include <normal_fragment_maps>', 'normal = normalize(normal + (viewMatrix * vec4(gBump.x, 0.0, -gBump.y, 0.0)).xyz * 0.95);')
+        .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb = applyFog(gl_FragColor.rgb, vWp.xz);');
+    };
+    const CH = 16, RES = 4;
+    for (let cy = 0; cy < H; cy += CH) for (let cx = 0; cx < W; cx += CH) {
+      const w = Math.min(CH, W - cx), h = Math.min(CH, H - cy), nx = w * RES, ny = h * RES;
+      const pos = new Float32Array((nx + 1) * (ny + 1) * 3), nor = new Float32Array(pos.length), idx = [];
+      for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+        const k = j * (nx + 1) + i, x = cx + i / RES, z = cy + j / RES, e = 1 / RES;
+        pos[k * 3] = x; pos[k * 3 + 1] = fl.height(x, z); pos[k * 3 + 2] = z;
+        _n.set(fl.height(x - e, z) - fl.height(x + e, z), 2 * e, fl.height(x, z - e) - fl.height(x, z + e)).normalize();
+        nor[k * 3] = _n.x; nor[k * 3 + 1] = _n.y; nor[k * 3 + 2] = _n.z;
+      }
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + nx + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      geo.setIndex(idx); geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, mat_); mesh.receiveShadow = true; mesh.castShadow = true;
+      group.add(mesh);
+    }
+    group.userData.ctl = [ctl.splat, ctl.tint];
+    // water
+    const R = 4, sw = W * R, sh_ = H * R, data = new Uint8Array(sw * sh_ * 4);
+    let any = false;
+    for (let j = 0; j < sh_; j++) for (let i = 0; i < sw; i++) { const v = fl.wf((i + 0.5) / R, (j + 0.5) / R); data[(j * sw + i) * 4] = v * 255; if (v > 0.3) any = true; }
+    if (any) {
+      const shore = dataTex(data, sw, sh_);
+      const wm = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false,
+        uniforms: { uShore: { value: shore }, uTime: u.uTime, uFog: u.uFog, uMap: u.uMap, uNoise: u.uNoise, uShallow: { value: new THREE.Color(th.water).multiplyScalar(1.7) }, uDeep: { value: new THREE.Color(th.deep) } },
+        vertexShader: 'varying vec3 vWp; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vWp = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+        fragmentShader: `uniform sampler2D uShore; uniform sampler2D uNoise; uniform float uTime; uniform vec3 uShallow; uniform vec3 uDeep; varying vec3 vWp;` + FOG_GLSL + `
+          void main(){
+            vec2 p = vWp.xz;
+            float w = texture2D(uShore, p / uMap).r;
+            if (w < 0.28) discard;
+            float t = uTime;
+            vec2 g = vec2(0.0);
+            g += (texture2D(uNoise, p * 0.11 + vec2(t * 0.018, t * 0.011)).rg - 0.5) * 0.6;
+            g += (texture2D(uNoise, p * 0.29 - vec2(t * 0.024, -t * 0.016)).rg - 0.5) * 0.4;
+            g.x += cos(p.x * 2.1 + p.y * 0.7 + t * 1.7) * 0.1; g.y += cos(p.y * 2.6 - p.x * 0.9 + t * 1.4) * 0.1;
+            vec3 n = normalize(vec3(-g.x * 0.75, 1.0, -g.y * 0.75));
+            vec3 v = normalize(vec3(0.0, ${SINP.toFixed(4)}, ${COSP.toFixed(4)}));
+            vec3 r = reflect(-v, n);
+            float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
+            vec3 sky = mix(vec3(0.5, 0.52, 0.55), vec3(0.1, 0.2, 0.38), clamp(r.y * 1.2 - 0.2, 0.0, 1.0));
+            float depth = smoothstep(0.42, 0.96, w);
+            vec3 c = mix(uShallow, uDeep, depth);
+            c = mix(c, sky, clamp(fres * 2.2, 0.0, 0.75));
+            vec3 l = normalize(vec3(-0.6, 0.72, 0.36));
+            c += vec3(1.4, 1.15, 0.85) * pow(max(dot(r, l), 0.0), 90.0);
+            float fn = texture2D(uNoise, p * 0.62 + vec2(t * 0.03, 0.0)).g;
+            float band = smoothstep(0.62, 0.45, w + (fn - 0.5) * 0.16 + sin(t * 1.3 + p.x + p.y) * 0.02);
+            float surf = smoothstep(0.55, 0.75, fn + 0.25 * sin(w * 46.0 - t * 2.2)) * smoothstep(0.75, 0.55, w);
+            c = mix(c, vec3(0.42, 0.45, 0.44), clamp(band * 0.4 + surf * 0.35, 0.0, 0.7));
+            float a = smoothstep(0.28, 0.46, w) * (0.62 + 0.36 * depth);
+            gl_FragColor = vec4(applyFog(c, p), a);
+          }`,
+      });
+      const plane = new THREE.PlaneGeometry(W, H); plane.rotateX(-Math.PI / 2); plane.translate(W / 2, WATER_Y, H / 2);
+      const mesh = new THREE.Mesh(plane, wm); mesh.renderOrder = 1;
+      group.add(mesh);
+      group.userData.shore = shore;
+    }
+    return group;
+  }
+  function disposeGroup(g) {
+    g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+    for (const t of g.userData.ctl || []) t.dispose();
+    if (g.userData.shore) g.userData.shore.dispose();
+  }
+
+  // ---------------------------------------------------------------- renderer
+  function create3d(canvas, glCanvas) {
+    const gl = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+    if (!gl.capabilities.isWebGL2) throw new Error('WebGL2 required');
+    gl.shadowMap.enabled = true; gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    gl.setClearColor(0x050404, 1);
+    const ctx = canvas.getContext('2d');
+    const U = worldUniforms();
+    const scene = new THREE.Scene();
+    scene.environment = makeEnv(gl);
+    const sun = new THREE.DirectionalLight(0xffdcb4, 4.0);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.025; sun.shadow.radius = 2.5;
+    const SUN = new THREE.Vector3(-0.66, 0.56, 0.36).normalize();
+    scene.add(sun, sun.target);
+    scene.add(new THREE.HemisphereLight(0x93a6c4, 0x3c2e20, 0.8));
+    const lamps = [];
+    for (let i = 0; i < 6; i++) { const l = new THREE.PointLight(0xff8a30, 0, 8, 2); l.position.y = -5; scene.add(l); lamps.push(l); }
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
+    const bmat = batchMaterial(U), lmat = leafMaterial(U);
+    const atlas = makeAtlas();
+    const contactS = new Sprites(scene, atlas, U, 2200, false, 1);
+    const decalS = new Sprites(scene, atlas, U, 700, false, 2);
+    const alphaS = new Sprites(scene, atlas, U, 3600, false, 3);
+    const addS = new Sprites(scene, atlas, U, 4200, true, 4);
+    const post = makePost(gl);
+    const shieldGeo = new THREE.SphereGeometry(1, 28, 14, 0, TAU, 0, Math.PI / 2);
+    const domes = [];
+    for (let i = 0; i < 5; i++) {
+      const m = new THREE.Mesh(shieldGeo, new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+        uniforms: { uA: { value: 0 }, uTime: U.uTime },
+        vertexShader: 'varying vec3 vN; varying vec3 vP; void main(){ vP = position; vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+        fragmentShader: 'uniform float uA; uniform float uTime; varying vec3 vN; varying vec3 vP; void main(){ float f = pow(1.0 - abs(vN.z), 2.0); float hex = step(0.9, fract(vP.y * 7.0 - uTime)) + step(0.94, fract(atan(vP.z, vP.x) * 4.0 + uTime * 0.4)); gl_FragColor = vec4(vec3(2.4, 1.2, 0.25) * (f + hex * 0.25 + 0.05), uA); }',
+      }));
+      m.visible = false; m.renderOrder = 5; scene.add(m); domes.push(m);
+    }
+
+    const camera = { x: 0, y: 0, zoom: 1 };
+    let vw = 800, vh = 600, dpr = 1, quality = 2, shakeAmt = 0, shx = 0, shy = 0, lastNow = 0, frameNo = 0;
+    let scars = [], map = null, theme = null, terrain = null, fl = null, statics = null, staticSum = 0;
+    let fogTex = null, fogBuf = null, fogKey = '';
+    let mini = null, miniT = -99;
+    let perfT = 0, perfN = 0, goodT = 0;
+    const batches = new Map(), walls = new Map();
+    const lightFx = [];
+    // battle state
+    const MAXPARTS = 3200, MAXDECALS = 240, MAXBODIES = 140, MAXCHUNKS = 260;
+    let parts = [], decals = [], bodies = [], chunks = [], queue = [], recs = new Map(), seenFx = new WeakSet(), seenDeath = new WeakSet();
+    let lastGameT = 0, gdt = 0, gameRate = 1, lastAdvance = 0, vt = 0, flashAmt = 0, curGame = null, capScale = 1;
+    const view_ = { x0: 0, x1: 0, z0: 0, z1: 0 };
+
+    const r = { camera };
+    const scale = () => PX * camera.zoom;
+
+    function applyQuality() {
+      const d = globalThis.devicePixelRatio || 1;
+      dpr = quality === 2 ? Math.min(1.75, d) : quality === 1 ? Math.min(1.15, d) : Math.min(0.8, d);
+      const w = Math.max(1, Math.round(vw * dpr)), h = Math.max(1, Math.round(vh * dpr));
+      gl.setPixelRatio(1); gl.setSize(w, h, false);
+      post.resize(w, h, quality === 2 ? 4 : quality === 1 ? 2 : 0);
+      const sm = quality === 2 ? 2048 : 1024;
+      if (sun.shadow.mapSize.x !== sm) { sun.shadow.mapSize.set(sm, sm); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+      sun.castShadow = quality > 0;
+      capScale = quality === 2 ? 1 : quality === 1 ? 0.65 : 0.4;
+    }
+    r.resize = () => {
+      vw = canvas.clientWidth || globalThis.innerWidth || 800;
+      vh = canvas.clientHeight || globalThis.innerHeight || 600;
+      const d = Math.min(2, globalThis.devicePixelRatio || 1);
+      canvas.width = Math.round(vw * d); canvas.height = Math.round(vh * d);
+      applyQuality();
+    };
+    function clampCam() {
+      camera.zoom = clamp(camera.zoom || 1, 0.35, 2.5);
+      if (!map) return;
+      const hw = vw / 2 / scale(), hh = vh / 2 / (scale() * SINP), m = 4;
+      const lim = (v, half, size) => { const a = half - m, b = size - half + m; return a > b ? size / 2 : clamp(v, a, b); };
+      camera.x = lim(camera.x, hw, map.width); camera.y = lim(camera.y, hh, map.height);
+    }
+    r.worldToScreen = (x, y) => ({ x: (x - camera.x) * scale() + vw / 2, y: (y - camera.y) * scale() * SINP + vh / 2 });
+    r.screenToWorld = (px, py) => ({ x: (px - vw / 2) / scale() + camera.x, y: (py - vh / 2) / (scale() * SINP) + camera.y });
+    r.pan = (dx, dy) => { camera.x += dx / scale(); camera.y += dy / (scale() * SINP); clampCam(); };
+    r.centerOn = (x, y) => { camera.x = x; camera.y = y; clampCam(); };
+    r.shake = (a) => { a = a == null ? 6 : a; shakeAmt = Math.min(26, Math.max(shakeAmt, a <= 1 ? a * 12 : a)); };
+
+    // ------------------------------------------------ models and instances
+    const colCache = new Map();
+    const color = (hex) => { let c = colCache.get(hex); if (!c) { c = new THREE.Color(hex); colCache.set(hex, c); } return c; };
+    function batchesFor(id) {
+      let list = batches.get(id);
+      if (!list) {
+        const m = model(id);
+        list = { m, parts: m.parts.map((p) => ({ p, b: new Batch(scene, p.geo, p.kind === 'leaf' ? lmat : bmat) })) };
+        batches.set(id, list);
+      }
+      return list;
+    }
+    const _base = new THREE.Matrix4(), _part = new THREE.Matrix4(), _loc = new THREE.Matrix4(), _pos = new THREE.Vector3(), _scl = new THREE.Vector3(), _qq = new THREE.Quaternion(), _eu = new THREE.Euler();
+    function compose(out, x, y, z, yaw, pitch, roll, sx, sy, sz) {
+      _eu.set(roll || 0, yaw || 0, pitch || 0, 'YXZ');
+      return out.compose(_pos.set(x, y, z), _qq.setFromEuler(_eu), _scl.set(sx == null ? 1 : sx, sy == null ? (sx == null ? 1 : sx) : sy, sz == null ? (sx == null ? 1 : sx) : sz));
+    }
+    const WHITE = new THREE.Color(1, 1, 1);
+    const NO = {};
+    // o: {chr, glow, alpha, phase, turret (relative yaw), time, only ('turret'|'body')}
+    function put(id, matrix, team, o) {
+      o = o || NO;
+      for (const { p, b } of batchesFor(id).parts) {
+        if (o.only && (o.only === 'turret') !== (p.kind === 'turret')) continue;
+        let yaw = 0, roll = 0;
+        if (p.kind === 'turret') yaw = o.turret || 0;
+        else if (p.kind === 'spin') yaw = (o.time || 0) * p.speed;
+        else if (p.kind === 'bob') roll = Math.sin((o.time || 0) * p.speed) * 0.2;
+        if (p.kind === 'body' && !p.pivot[0] && !p.pivot[1] && !p.pivot[2]) b.add(matrix, team, o.chr, o.glow, o.alpha, o.phase);
+        else {
+          compose(_loc, p.pivot[0], p.pivot[1], p.pivot[2], yaw, roll, 0);
+          _part.multiplyMatrices(matrix, _loc);
+          b.add(_part, team, o.chr, o.glow, o.alpha, o.phase);
+        }
+      }
+    }
+    function putAt(id, x, y, z, yaw, s, team, o) { put(id, compose(_base, x, y, z, yaw, 0, 0, s == null ? 1 : s), team || WHITE, o); }
+
+    // ------------------------------------------------ map
+    function resetBattle() { parts = []; decals = []; bodies = []; chunks = []; queue = []; recs = new Map(); seenFx = new WeakSet(); seenDeath = new WeakSet(); lightFx.length = 0; flashAmt = 0; shakeAmt = 0; }
+    function setMap(m) {
+      map = m; theme = themeOf(m); fl = fields(m); mini = null; miniT = -99;
+      resetBattle();
+      if (terrain) { scene.remove(terrain); disposeGroup(terrain); }
+      terrain = buildTerrain(m, theme, fl, U);
+      scene.add(terrain);
+      U.uMap.value.set(m.width, m.height);
+      if (fogTex) fogTex.dispose();
+      fogBuf = new Float32Array(m.width * m.height);
+      fogTex = dataTex(new Uint8Array(m.width * m.height * 4).fill(255), m.width, m.height);
+      U.uFog.value = fogTex; fogKey = '';
+      buildStatics();
+    }
+    // trees, rocks, ground clutter, bridges: matrices are computed once, bucketed for culling
+    const CELL = 8;
+    const terrainSum = () => { let s = 0; const t = map.terrain; for (let i = 0; i < t.length; i++) s = (Math.imul(s, 31) + t[i]) | 0; return s; };
+    function buildStatics() {
+      staticSum = terrainSum();
+      statics = new Map(); scars = [];
+      const K = TER(), W = map.width, H = map.height;
+      const add = (id, x, y, z, yaw, s, sy) => {
+        const k = ((x / CELL) | 0) + ((z / CELL) | 0) * 1024;
+        let list = statics.get(k);
+        if (!list) statics.set(k, (list = []));
+        list.push([id, new THREE.Matrix4().copy(compose(_base, x, y, z, yaw, 0, 0, s, sy == null ? s : sy, s))]);
+      };
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const t = map.terrain[y * W + x], h = hash(x, y, 60);
+        if (t === K.TREE) {
+          const id = theme.base === 2 ? (h < 0.65 ? 'dead' : 'oak') : h < 0.4 ? 'pine' : h < 0.72 ? 'pine2' : h < 0.9 ? 'oak' : 'dead';
+          add(id, x + 0.5 + (hash(x, y, 62) - 0.5) * 0.36, 0, y + 0.5 + (hash(x, y, 63) - 0.5) * 0.36, hash(x, y, 64) * TAU, 0.82 + hash(x, y, 61) * 0.36);
+          if (hash(x, y, 65) < 0.45) add('bush', x + 0.15 + hash(x, y, 66) * 0.7, 0, y + 0.15 + hash(x, y, 67) * 0.7, h * 9, 0.7);
+        } else if (t === K.ROCK) {
+          const px = x + 0.5 + (hash(x, y, 68) - 0.5) * 0.3, pz = y + 0.5 + (hash(x, y, 69) - 0.5) * 0.3;
+          if (hash(x, y, 76) < 0.68) add(h < 0.22 ? 'crag' : 'boulder', px, fl.height(px, pz) - 0.18, pz, hash(x, y, 70) * TAU, 0.8 + hash(x, y, 71) * 0.45, 0.7 + hash(x, y, 72) * 0.7);
+          if (hash(x, y, 73) < 0.5) add('boulder', x + hash(x, y, 74), fl.height(x, y) - 0.1, y + hash(x, y, 75), h * 20, 0.45);
+        } else if (t === K.BRIDGE) {
+          const solid = (a, b) => a >= 0 && b >= 0 && a < W && b < H && (map.terrain[b * W + a] === K.BRIDGE || map.terrain[b * W + a] === K.ROAD);
+          const vert = (solid(x, y - 1) ? 1 : 0) + (solid(x, y + 1) ? 1 : 0) > (solid(x - 1, y) ? 1 : 0) + (solid(x + 1, y) ? 1 : 0);
+          add('bridge', x + 0.5, 0, y + 0.5, vert ? Math.PI / 2 : 0, 1);
+          const open = (a, b) => a >= 0 && b >= 0 && a < W && b < H && map.terrain[b * W + a] === K.WATER;
+          if (vert) { for (const s of [-1, 1]) if (open(x + s, y)) add('rail', x + 0.5 + s * 0.48, 0, y + 0.5, Math.PI / 2, 1); }
+          else for (const s of [-1, 1]) if (open(x, y + s)) add('rail', x + 0.5, 0, y + 0.5 + s * 0.48, 0, 1);
+        }
+        if (t === K.GRASS || t === K.SAND) {
+          const g = hash(x, y, 140);
+          if (g < 0.012) scars.push([hash(x, y, 142) < 0.5 ? F.crater : F.scorch, x + 0.5, y + 0.5, 0.7 + hash(x, y, 141) * 1.3, hash(x, y, 143) * TAU]);
+          else if (g < 0.0148) add('junk', x + 0.5, 0, y + 0.5, g * 9000, 1.4);
+          else if (g < 0.0162) add('ruin', x + 0.5, 0, y + 0.5, hash(x, y, 144) * TAU, 0.85);
+          else if (g < 0.0172) { add('hulk', x + 0.5, 0, y + 0.5, hash(x, y, 145) * TAU, 1); scars.push([F.scorch, x + 0.5, y + 0.5, 2, g * 500]); }
+          else if (g < 0.019) add('stakes', x + 0.5, 0, y + 0.5, hash(x, y, 146) * TAU, 1);
+        }
+        if ((t === K.GRASS || t === K.SAND) && hash(x, y, 80) < 0.3) add(hash(x, y, 81) < 0.7 ? 'tuft' : 'pebble', x + hash(x, y, 82), 0, y + hash(x, y, 83), hash(x, y, 84) * TAU, 0.7 + hash(x, y, 85) * 0.5);
+      }
+      for (const d of map.decor || []) {
+        const k = String(d.kind), x = Number.isInteger(d.x) ? d.x + 0.5 : d.x, z = Number.isInteger(d.y) ? d.y + 0.5 : d.y, s = d.seed || 0;
+        const id = /lily/.test(k) ? 'flotsam' : /bush|shrub/.test(k) ? 'bush' : /mush/.test(k) ? 'drum' : /rock|pebble|stone/.test(k) ? 'pebble' : /tuft|grass|reed/.test(k) ? 'tuft' : /stump|log/.test(k) ? 'stump' : 'junk';
+        add(id, x, id === 'flotsam' ? 0 : 0, z, (s % 628) / 100, 0.8 + (s % 40) / 100);
+      }
+    }
+    function drawStatics() {
+      for (const [frame, x, z, size, rot] of scars) if (onScreen(x, z, size)) decalS.add(x, 0.03, z, size, size, rot, frame, frame === F.crater ? 0.2 : 0.03, frame === F.crater ? 0.16 : 0.025, frame === F.crater ? 0.11 : 0.02, 0.8, 2);
+      for (let cz = Math.max(0, (view_.z0 / CELL) | 0); cz <= (view_.z1 / CELL) | 0; cz++) for (let cx = Math.max(0, (view_.x0 / CELL) | 0); cx <= (view_.x1 / CELL) | 0; cx++) {
+        const list = statics.get(cx + cz * 1024);
+        if (list) for (const [id, m] of list) put(id, m, WHITE);
+      }
+    }
+    function drawOre() {
+      if (!map.ore) return;
+      const W = map.width, H = map.height;
+      for (let y = Math.max(0, view_.z0 | 0); y < Math.min(H, view_.z1 + 1); y++) for (let x = Math.max(0, view_.x0 | 0); x < Math.min(W, view_.x1 + 1); x++) {
+        const i = y * W + x, v = map.ore[i];
+        if (!(v > 0)) continue;
+        const gem = map.gems && map.gems[i] ? 1 : 0, fr = v / (gem ? r.maxGem : r.maxOre), lv = fr > 0.6 ? 2 : fr > 0.25 ? 1 : 0;
+        putAt((gem ? 'gem' : 'ore') + lv, x + 0.5, 0, y + 0.5, hash(x, y, 51) * TAU, 1, WHITE);
+        if (hash(x, y, (vt * 2) | 0) > (gem ? 0.95 : 0.98)) { const s = Math.sin((vt * 2 % 1) * Math.PI) * 0.45; addS.add(x + hash(x, y, 52), 0.3, y + hash(x, y, 53), s, s, 0.4, F.glow, 2.5, 2.2, 1.3, 1, 0); }
+      }
+    }
+
+    // ------------------------------------------------ particles
+    const onScreen = (x, z, m) => x > view_.x0 - m && x < view_.x1 + m && z > view_.z0 - m && z < view_.z1 + m;
+    function emit(x, y, z, o, force) {
+      if (!force && (parts.length >= MAXPARTS * capScale || !onScreen(x, z, 4))) return null;
+      const p = Object.assign({ x, y, z, vx: 0, vy: 0, vz: 0, g: 0, drag: 0, t: 0, life: 0.5, s0: 0.2, s1: 0.2, f: F.glow, add: true, r: 1, gg: 1, b: 1, a: 1, c2: null, rot: 0, vr: 0, stretch: 0, mode: 0, fin: 0 }, o);
+      parts.push(p);
+      return p;
+    }
+    const later = (delay, fn) => { if (queue.length < 240) queue.push({ t: delay, fn }); };
+    function light(x, y, z, hex, intensity, life, dist) { if (lightFx.length < 40 && onScreen(x, z, 6)) lightFx.push({ x, y, z, hex, intensity, life, t: 0, dist }); }
+    function decal(frame, x, z, size, o) {
+      decals.push(Object.assign({ f: frame, x, z, w: size, h: size, rot: rnd(0, TAU), r: 1, g: 1, b: 1, a: 1, t: 0, life: 40, grow: 0 }, o));
+      if (decals.length > MAXDECALS) decals.shift();
+    }
+    const scorch = (x, z, s, life) => decal(F.scorch, x, z, s, { r: 0.035, g: 0.026, b: 0.02, a: 0.9, life: life || 40 });
+    const crater = (x, z, s, life) => decal(F.crater, x, z, s, { r: 0.3, g: 0.22, b: 0.15, a: 1, life: life || 45 });
+    const blood = (x, z, s, o) => decal(F.splat, x, z, s, Object.assign({ r: 0.16, g: 0.004, b: 0.002, a: 0.92, life: 12 }, o));
+    function body(b) { b.t = 0; bodies.push(b); if (bodies.length > MAXBODIES) bodies.shift(); return b; }
+    const shakeAt = (x, z, a) => { if (onScreen(x, z, 3)) r.shake(a); };
+
+    function sparks(x, y, z, n, speed, col) {
+      col = col || [6, 3.2, 0.8];
+      for (let i = 0; i < n * capScale + 1; i++) { const a = rnd(0, TAU), v = rnd(0.3, 1) * speed; emit(x, y, z, { vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: rnd(0.2, 1.3) * speed, g: 9, drag: 1.5, life: rnd(0.2, 0.65), s0: rnd(0.035, 0.065), s1: 0.02, f: F.streak, r: col[0], gg: col[1], b: col[2], mode: 1, stretch: 0.07 }); }
+    }
+    function debris(x, y, z, n, power, o) {
+      o = o || {};
+      for (let i = 0; i < n && chunks.length < MAXCHUNKS * capScale; i++) {
+        const a = rnd(0, TAU), v = rnd(0.35, 1) * power;
+        chunks.push({ x, y: y + 0.05, z, vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: rnd(0.7, 1.8) * power + 1, rx: rnd(0, 6), ry: rnd(0, 6), vr: rnd(-12, 12), s: rnd(0.035, 0.11) * (o.size || 1), t: 0, life: rnd(1.4, 3), trail: o.trail && i % 2 === 0, team: o.team && i % 3 === 0 ? o.team : null });
+      }
+    }
+    function smoke(x, y, z, o) {
+      o = o || {};
+      const s = o.s || rnd(0.3, 0.6), c = o.c || [0.028, 0.024, 0.022];
+      emit(x, y, z, Object.assign({ vx: rnd(0.1, 0.4), vz: rnd(-0.12, 0.06), vy: rnd(0.4, 0.9), life: rnd(1.2, 2.6), f: SMOKES[(Math.random() * 3) | 0], add: false, r: c[0], gg: c[1], b: c[2], a: 0.78, s0: s * 0.7, s1: s * 2, rot: rnd(0, 6), vr: rnd(-0.5, 0.5), fin: 0.1 }, o));
+    }
+    function fire(x, y, z, o) {
+      const s = (o && o.s) || rnd(0.2, 0.45);
+      emit(x, y, z, Object.assign({ vy: rnd(0.35, 1), life: rnd(0.25, 0.6), f: FLAMES[(Math.random() * 3) | 0], add: true, r: 4.5, gg: 2.0, b: 0.45, c2: [1.1, 0.12, 0.01], a: 0.9, s0: s, s1: s * 0.45, rot: rnd(0, 6), vr: rnd(-3, 3) }, o));
+    }
+    const flashP = (x, y, z, s, life, col) => { col = col || [7, 4.6, 2.2]; emit(x, y, z, { life, s0: s * 0.7, s1: s * 1.25, f: F.glow, r: col[0], gg: col[1], b: col[2] }, true); };
+    const ringP = (x, y, z, s0, s1, life, col, additive, a) => emit(x, y, z, { life, s0: s0 * 2.5, s1: s1 * 2.5, f: F.ring, add: additive !== false, r: col[0], gg: col[1], b: col[2], a: a == null ? 1 : a, mode: 2, ease: true }, true);
+    function arc(x0, y0, z0, x1, y1, z1, width, col, alpha, sprite) {
+      const n = clamp(Math.round(Math.hypot(x1 - x0, y1 - y0, z1 - z0) * 3.5), 3, 22), amp = width * 3;
+      let ax = x0, ay = y0, az = z0;
+      for (let i = 1; i <= n; i++) {
+        const k = i / n, j = i < n ? amp : 0;
+        const bx = lerp(x0, x1, k) + rnd(-j, j), by = lerp(y0, y1, k) + rnd(-j, j), bz = lerp(z0, z1, k) + rnd(-j, j);
+        if (sprite) { emit(ax + (bx - ax) / 2, ay + (by - ay) / 2, az + (bz - az) / 2, { life: sprite, s0: width, s1: width, f: F.streak, r: col[0], gg: col[1], b: col[2], mode: 1, axis: [bx - ax, by - ay, bz - az] }); }
+        else { addS.line(ax, ay, az, bx, by, bz, width * 3.2, col[0] * 0.25, col[1] * 0.25, col[2] * 0.25, alpha); addS.line(ax, ay, az, bx, by, bz, width, col[0], col[1], col[2], alpha); }
+        ax = bx; ay = by; az = bz;
+      }
+    }
+    function splashFx(x, z, s) {
+      ringP(x, WATER_Y + 0.03, z, 0.1, s * 1.8 + 0.25, 0.8, [0.6, 0.75, 0.8], false, 0.8);
+      for (let i = 0; i < (10 + s * 12) * capScale; i++) { const a = rnd(0, TAU), v = rnd(0.2, 0.8 + s); emit(x, WATER_Y, z, { vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: rnd(1.5, 3.2 + s * 2), g: 9, life: rnd(0.4, 0.9), s0: rnd(0.07, 0.16), s1: 0.04, f: F.smoke, add: false, r: 0.62, gg: 0.74, b: 0.8, a: 0.9 }); }
+      emit(x, 0.1, z, { vy: 1, life: 0.9, s0: s * 0.6, s1: s * 1.8 + 0.3, f: F.smoke, add: false, r: 0.7, gg: 0.8, b: 0.85, a: 0.7 });
+    }
+    // layered explosion: flash, light, fireball, shockwave, sparks, debris, black smoke, scorch
+    function explode(x, y, z, size, o) {
+      o = o || {};
+      const s = size;
+      const water = y < 0.3 && !o.noGround && isWater(x, z);
+      if (water) splashFx(x, z, s);
+      else if (y < 0.3 && !o.noGround && size >= 0.55) { if (size >= 1) crater(x, z, size * 1.5); scorch(x, z, size * rnd(2, 2.6)); }
+      y = Math.max(0.05, y);
+      flashP(x, y + 0.25, z, s * 2.4 + 0.7, 0.13);
+      light(x, y + 0.6, z, 0xff8a2a, 6 + s * 14, 0.35 + s * 0.12, 3 + s * 4);
+      const nf = Math.round((7 + size * 11) * capScale);
+      for (let i = 0; i < nf; i++) {
+        const a = rnd(0, TAU), v = rnd(0, s * 2.2 + 0.4);
+        fire(x + Math.cos(a) * s * 0.16, y + rnd(0, s * 0.3 + 0.1), z + Math.sin(a) * s * 0.16, { vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: rnd(0.2, s * 1.6 + 0.8), drag: 3.5, life: rnd(0.3, 0.55 + size * 0.16), s: rnd(0.35, 0.7) * s + 0.14 });
+      }
+      for (let i = 0; i < 3 + size * 2; i++) fire(x + rnd(-s, s) * 0.3, y + rnd(0, s * 0.4), z + rnd(-s, s) * 0.3, { r: 8, gg: 5.5, b: 2.4, c2: [3, 0.8, 0.05], life: rnd(0.12, 0.26), s: rnd(0.3, 0.6) * s + 0.15, vy: rnd(0, 0.6) });
+      if (size >= 0.7) { ringP(x, y < 0.5 ? 0.07 : y, z, s * 0.25, s * 1.35, 0.26 + size * 0.05, [0.8, 0.52, 0.28], true, 0.45); if (!water && y < 0.5) ringP(x, 0.08, z, s * 0.3, s * 1.25, 0.6 + size * 0.12, [0.2, 0.16, 0.11], false, 0.45); }
+      sparks(x, y + 0.2, z, Math.round(7 + size * 10), 2.2 + s * 1.3);
+      debris(x, y, z, Math.round(2 + size * 6 * capScale), 1.2 + s * 0.8, { trail: size >= 0.9, team: o.team, size: Math.min(1.6, 0.6 + size * 0.45) });
+      const ns = Math.round((3 + size * 5) * capScale);
+      for (let i = 0; i < ns; i++) smoke(x + rnd(-0.4, 0.4) * s, y + rnd(0.05, s * 0.5 + 0.15), z + rnd(-0.4, 0.4) * s, { life: rnd(1.2, 2 + size * 0.55), s: rnd(0.25, 0.55) * s + 0.14, t: -rnd(0.05, 0.3), vy: rnd(0.35, 0.65 + s * 0.45) });
+      if (!o.quiet) shakeAt(x, z, Math.min(22, size * 4.6));
+    }
+    // superweapon / reactor detonation
+    function megaBoom(x, z, size) {
+      const R = size;
+      flashAmt = Math.max(flashAmt, onScreen(x, z, R * 2) ? 1 : 0.25);
+      r.shake(26);
+      crater(x, z, clamp(size * 1.5, 3, 10), 90); scorch(x, z, clamp(size * 2.6, 5, 16), 90);
+      explode(x, 0, z, Math.min(3.6, size * 0.7), { noGround: true });
+      flashP(x, 1, z, R * 3.4, 0.5);
+      light(x, 2.5, z, 0xffb060, 140, 1.8, R * 4);
+      ringP(x, 0.1, z, 0.5, R * 1.7, 0.8, [1.8, 1.3, 0.8], true, 0.75);
+      ringP(x, 0.12, z, 0.3, R * 1.2, 1.3, [1.6, 0.55, 0.12], true, 0.7);
+      for (let i = 0; i < 8 + size; i++) later(rnd(0.08, 1), () => { const a = rnd(0, TAU), d = rnd(0.3, 1) * R; explode(x + Math.cos(a) * d, 0, z + Math.sin(a) * d, rnd(0.8, 1.7), { quiet: true }); });
+      for (let i = 0; i < 56; i++) { const a = i / 56 * TAU, v = R * rnd(1.4, 1.9); smoke(x, 0.25, z, { vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: 0.15, drag: 2, life: rnd(1.5, 2.6), s: rnd(0.5, 0.9), c: [0.16, 0.11, 0.07], a: 0.7 }); }
+      // stem and cap of the mushroom cloud
+      for (let i = 0; i < 30; i++) smoke(x + rnd(-0.3, 0.3), i * 0.12, z + rnd(-0.3, 0.3), { vy: rnd(0.7, 1.9), vx: rnd(-0.1, 0.2), life: rnd(2.6, 4.4), s: rnd(0.45, 0.8), a: 0.9 });
+      for (let i = 0; i < 34; i++) fire(x + rnd(-0.35, 0.35), rnd(0, 2.2), z + rnd(-0.35, 0.35), { vy: rnd(1.2, 2.8), life: rnd(0.7, 1.7), s: rnd(0.5, 0.9) });
+      for (let i = 0; i < 40; i++) {
+        const a = rnd(0, TAU), v = rnd(0.25, 1.4);
+        fire(x, rnd(1.8, 2.8), z, { vx: Math.cos(a) * v * 1.4, vz: Math.sin(a) * v * 1.4, vy: rnd(1, 2), drag: 1.2, life: rnd(1, 2.3), s: rnd(0.55, 1.05) });
+        smoke(x + Math.cos(a) * 0.5, rnd(2.4, 3.4), z + Math.sin(a) * 0.5, { vx: Math.cos(a) * v, vz: Math.sin(a) * v, vy: rnd(0.7, 1.4), life: rnd(2.8, 4.8), s: rnd(0.6, 1), t: -rnd(0.2, 0.9) });
+      }
+      debris(x, 0.3, z, 50, 5.5, { trail: true, size: 1.5 });
+      for (let i = 0; i < 9; i++) body({ k: 'burn', x: x + rnd(-0.8, 0.8) * R, z: z + rnd(-0.8, 0.8) * R, r: rnd(0.18, 0.35), life: rnd(6, 12) });
+    }
+    const terrainAt = (x, z) => map.terrain[clamp(z | 0, 0, map.height - 1) * map.width + clamp(x | 0, 0, map.width - 1)];
+    const isWater = (x, z) => terrainAt(x, z) === TER().WATER;
+
+    function updateBattle(dt) {
+      for (let i = queue.length - 1; i >= 0; i--) { const q = queue[i]; if (!q) continue; q.t -= dt; if (q.t <= 0) { queue.splice(i, 1); q.fn(); } }
+      let n = 0;
+      const count = parts.length;
+      for (let i = 0; i < count; i++) {
+        const p = parts[i];
+        p.t += dt;
+        if (p.t >= p.life) continue;
+        if (p.t > 0) {
+          if (p.drag) { const k = Math.max(0, 1 - p.drag * dt); p.vx *= k; p.vz *= k; if (!p.g) p.vy *= k; }
+          p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rot += p.vr * dt;
+          if (p.g) {
+            p.vy -= p.g * dt;
+            if (p.y <= 0.02 && p.vy < 0) {
+              if (p.blood) { if (Math.random() < 0.3) blood(p.x, p.z, rnd(0.1, 0.22), { life: 11 }); continue; }
+              p.y = 0.02; p.vy *= -0.3; p.vx *= 0.5; p.vz *= 0.5;
+            }
+          }
+        }
+        parts[n++] = p;
+      }
+      for (let i = count; i < parts.length; i++) parts[n++] = parts[i];
+      parts.length = n;
+      for (let i = chunks.length - 1; i >= 0; i--) {
+        const c = chunks[i];
+        c.t += dt;
+        if (c.t >= c.life) { chunks.splice(i, 1); continue; }
+        c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt; c.vy -= 9.5 * dt; c.rx += c.vr * dt; c.ry += c.vr * 0.6 * dt;
+        if (c.y <= 0.04 && c.vy < 0) {
+          if (isWater(c.x, c.z)) { splashFx(c.x, c.z, 0.08); chunks.splice(i, 1); continue; }
+          c.y = 0.04;
+          if (c.vy < -1.4) { c.vy *= -0.32; c.vx *= 0.5; c.vz *= 0.5; c.vr *= 0.5; } else { c.vx = c.vy = c.vz = c.vr = 0; c.trail = false; }
+        }
+        if (c.trail && Math.random() < dt * 30) { fire(c.x, c.y, c.z, { s: c.s * 2.4, life: 0.2, vy: 0.1 }); smoke(c.x, c.y, c.z, { s: c.s * 1.8, life: 0.7, vy: 0.2, a: 0.55 }); }
+      }
+      for (let i = decals.length - 1; i >= 0; i--) { const d = decals[i]; d.t += dt; if (d.t >= d.life) decals.splice(i, 1); }
+      for (let i = bodies.length - 1; i >= 0; i--) { const b = bodies[i]; b.t += dt; stepBody(b, dt); if (b.t >= b.life) bodies.splice(i, 1); }
+      for (let i = lightFx.length - 1; i >= 0; i--) { lightFx[i].t += dt; if (lightFx[i].t >= lightFx[i].life) lightFx.splice(i, 1); }
+      flashAmt = Math.max(0, flashAmt - dt * 1.5);
+    }
+    function pushParticles() {
+      for (const p of parts) {
+        if (p.t < 0) continue;
+        const k = p.t / p.life, ke = p.ease ? 1 - (1 - k) * (1 - k) : k;
+        const s = lerp(p.s0, p.s1, ke);
+        let cr = p.r, cg = p.gg, cb = p.b;
+        if (p.c2) { cr = lerp(cr, p.c2[0], k); cg = lerp(cg, p.c2[1], k); cb = lerp(cb, p.c2[2], k); }
+        const a = p.a * (p.add ? 1 - k * k : 1 - k) * (p.fin ? Math.min(1, p.t / p.fin) : 1);
+        const set = p.add ? addS : alphaS;
+        if (p.axis) set.add(p.x, p.y, p.z, s, s, 0, p.f, cr, cg, cb, a, 1, p.axis[0], p.axis[1], p.axis[2]);
+        else if (p.stretch) set.add(p.x, p.y, p.z, s, s, 0, p.f, cr, cg, cb, a, 1, p.vx * p.stretch, p.vy * p.stretch, p.vz * p.stretch);
+        else set.add(p.x, p.y, p.z, s, s, p.rot, p.f, cr, cg, cb, a, p.mode);
+      }
+      for (const d of decals) {
+        const g = d.grow ? Math.min(1, 0.25 + d.t / d.grow) : 1;
+        if (!onScreen(d.x, d.z, d.w)) continue;
+        decalS.add(d.x, d.wet ? WATER_Y + 0.015 : 0.028 + (d.f === F.splat ? 0.004 : 0), d.z, d.w * g, d.h * g, d.rot, d.f, d.r, d.g, d.b, d.a * Math.min(1, (d.life - d.t) / Math.min(6, d.life * 0.35)), 2);
+      }
+      for (const c of chunks) {
+        const fade = Math.min(1, (c.life - c.t) * 3);
+        compose(_base, c.x, c.y, c.z, c.ry, c.rx, 0, c.s * fade);
+        put(c.team ? 'gib' : 'chunk', _base, c.team || WHITE, c.team ? NO : { chr: c.t < 0.8 ? 0.85 : 0.3 });
+      }
+      // dynamic lights: the strongest effects get the pooled point lights
+      lightFx.sort((a, b) => b.intensity * (1 - b.t / b.life) - a.intensity * (1 - a.t / a.life));
+      for (let i = 0; i < lamps.length; i++) {
+        const l = lamps[i], e = lightFx[i];
+        if (!e) { l.intensity = 0; continue; }
+        const k = 1 - e.t / e.life;
+        l.position.set(e.x, e.y, e.z); l.color.setHex(e.hex); l.intensity = e.intensity * k * k; l.distance = e.dist;
+      }
+    }
+
+    // ------------------------------------------------ deaths
+    function causeOf(game, rec, x, z) {
+      const inf = rec.d.cat === 'infantry';
+      if (inf && rec.d.move !== 'air') {
+        for (const e of game.entities.values()) {
+          if (e.kind === 'unit' && !e.dead && e.def.crusher && Math.abs(e.x - x) < 1 && Math.hypot(e.x - x, e.y - z) < e.def.radius + 0.25 && MC.isEnemy && MC.isEnemy(game, e.owner, rec.owner)) return { mode: 'crush', f: e.facing };
+        }
+      }
+      let out = null;
+      for (const f of game.effects || []) {
+        const d = Math.hypot(f.x - x, f.y - z), d2 = Math.hypot((f.x2 != null ? f.x2 : f.x) - x, (f.y2 != null ? f.y2 : f.y) - z);
+        if ((f.t || 0) >= 0.45) continue;
+        if (f.kind === 'nuke' && d < (f.size || 4) + 0.6) return { mode: d < (f.size || 4) * 0.45 ? 'fire' : 'blast', sx: f.x, sy: f.y };
+        if (f.kind === 'zap' && d2 < 0.6) return { mode: 'zap' };
+        if (f.kind === 'explosion' && !seenDeath.has(f) && d < (f.size || 1) + 0.4) out = { mode: Math.random() < 0.22 ? 'fire' : 'blast', sx: f.x, sy: f.y };
+        else if (f.kind === 'beam' && (f.size || 1) >= 0.5 && d2 < 0.7) out = out || { mode: 'fire' };
+        else if (f.kind === 'hit' && (f.size || 0) >= 0.8 && d < 0.6) out = out || { mode: 'blast', sx: f.x, sy: f.y };
+      }
+      return out || { mode: 'shot' };
+    }
+    function onGone(game, rec) {
+      if (rec.hidden || rec.selling) return;
+      const d = rec.d;
+      // only a real kill leaves a 'corpse' / 'debris' effect behind (not selling, entering, deploying)
+      const inf = d.kind === 'unit' && d.cat === 'infantry';
+      const want = inf ? 'corpse' : 'debris';
+      let ev = null, best = 1.6;
+      for (const f of game.effects || []) {
+        if (f.kind !== want || seenDeath.has(f) || (inf && f.text !== rec.type)) continue;
+        const dist = Math.hypot(f.x - rec.x, f.y - rec.y);
+        if (dist < best) { best = dist; ev = f; }
+      }
+      if (!ev) return;
+      seenDeath.add(ev); seenFx.add(ev);
+      const cause = causeOf(game, rec, ev.x, ev.y);
+      if (!inf) for (const f of game.effects) if ((f.kind === 'explosion' || f.kind === 'smoke') && Math.abs(f.x - ev.x) < 0.05 && Math.abs(f.y - ev.y) < 0.05) { seenFx.add(f); seenDeath.add(f); }
+      if (!rec.vis) return;
+      const x = ev.x, z = ev.y;
+      if (d.kind === 'building') dieBuilding(rec, x, z);
+      else if (inf) dieSoldier(rec, x, z, cause);
+      else if (d.cat === 'air') dieAircraft(rec, x, z);
+      else if (d.cat === 'naval') dieShip(rec, x, z);
+      else dieVehicle(rec, x, z, cause);
+    }
+    function bloodSpray(x, y, z, n, dx, dz) {
+      for (let i = 0; i < n; i++) emit(x, y, z, { vx: dx * rnd(0.2, 1.8) + rnd(-0.6, 0.6), vz: dz * rnd(0.2, 1.8) + rnd(-0.6, 0.6), vy: rnd(0.4, 2.6), g: 9, life: 1.2, s0: rnd(0.05, 0.11), s1: 0.045, f: F.splat, add: false, r: 0.28, gg: 0.006, b: 0.004, a: 1, blood: true });
+    }
+    function dieSoldier(rec, x, z, cause) {
+      let mode = cause.mode;
+      const a = cause.sx != null ? Math.atan2(z - cause.sy, x - cause.sx) + rnd(-0.4, 0.4) : rnd(0, TAU);
+      const flying = rec.alt > 0.15;
+      const dx = Math.cos(a), dz = Math.sin(a);
+      if (mode !== 'zap' && mode !== 'crush' && isWater(x, z) && !flying) { splashFx(x, z, 0.25); bloodSpray(x, 0.2, z, 12, dx, dz); blood(x, z, 0.9, { grow: 2, life: 5, a: 0.7, wet: true }); return; }
+      const base = { k: 'man', type: rec.type, team: rec.team, f: rec.f, x, z, y: 0, t: 0, life: 7, side: Math.random() < 0.5 ? -1 : 1, dx, dz, down: false, mode };
+      if (mode === 'crush') {
+        blood(x, z, 1.1, { life: 16 }); bloodSpray(x, 0.1, z, 24, Math.cos(cause.f || 0), Math.sin(cause.f || 0));
+        debris(x, 0.1, z, 3, 1, { team: rec.team, size: 0.7 });
+        body(base); return;
+      }
+      if (flying) mode = base.mode = mode === 'zap' ? 'zap' : 'blast';
+      const b = body(base);
+      b.y = rec.alt || 0;
+      if (mode === 'shot') { bloodSpray(x, 0.42, z, 18, dx, dz); smoke(x, 0.45, z, { s: 0.14, vy: 0.15, life: 0.4, c: [0.22, 0.006, 0.004], a: 0.9 }); }
+      else if (mode === 'blast') {
+        b.vx = dx * rnd(0.8, 2.4); b.vz = dz * rnd(0.8, 2.4); b.vy = rnd(3, 5); b.vr = b.side * rnd(7, 15); b.life = 8; b.rot = 0;
+        bloodSpray(x, 0.35, z, 22, dx, dz); debris(x, 0.3, z, 2, 1.8, { team: rec.team, size: 0.6 });
+      } else if (mode === 'fire') b.life = 9;
+      else if (mode === 'zap') { b.life = 1.5; light(x, 0.7, z, 0x60c8ff, 7, 0.8, 4); }
+    }
+    function stepBody(b, dt) {
+      if (b.k === 'man') {
+        if (b.mode === 'shot') {
+          if (b.t < 0.22) { b.x += b.dx * 0.7 * dt; b.z += b.dz * 0.7 * dt; }
+          else if (!b.down && b.t > 0.55) { b.down = true; blood(b.x + Math.cos(b.f) * 0.3 * b.side, b.z + Math.sin(b.f) * 0.3 * b.side, rnd(0.6, 0.9), { grow: 2.2, life: 11 }); smoke(b.x, 0.08, b.z, { s: 0.16, vy: 0.15, life: 0.6, c: [0.14, 0.1, 0.06], a: 0.5 }); }
+        } else if (b.mode === 'blast' && !b.down) {
+          b.x += b.vx * dt; b.z += b.vz * dt; b.y += b.vy * dt; b.vy -= 10 * dt; b.rot += b.vr * dt;
+          if (Math.random() < dt * 24) bloodSpray(b.x, b.y + 0.3, b.z, 1, 0, 0);
+          if (b.y <= 0) {
+            b.y = 0; b.down = true;
+            if (isWater(b.x, b.z)) { splashFx(b.x, b.z, 0.2); b.life = b.t; return; }
+            blood(b.x, b.z, rnd(0.6, 0.95), { grow: 1.6, life: 11 });
+            bloodSpray(b.x, 0.08, b.z, 7, 0, 0);
+            smoke(b.x, 0.08, b.z, { s: 0.22, vy: 0.2, life: 0.7, c: [0.14, 0.1, 0.06], a: 0.6 });
+          }
+        } else if (b.mode === 'fire') {
+          if (b.t < 1.9) {
+            if (Math.random() < dt * 5) { const a = rnd(0, TAU); b.dx = Math.cos(a); b.dz = Math.sin(a); b.f = a; }
+            const nx = b.x + b.dx * 0.9 * dt, nz = b.z + b.dz * 0.9 * dt;
+            if (!isWater(nx, nz)) { b.x = nx; b.z = nz; }
+            if (Math.random() < dt * 36) fire(b.x + rnd(-0.08, 0.08), rnd(0.1, 0.6), b.z + rnd(-0.08, 0.08), { s: rnd(0.14, 0.26) });
+            if (Math.random() < dt * 10) smoke(b.x, 0.65, b.z, { s: 0.12, life: 1, a: 0.6 });
+            if (Math.random() < dt * 4) light(b.x, 0.5, b.z, 0xff7a20, 2.5, 0.3, 2.5);
+          } else {
+            if (!b.down && b.t > 2.2) { b.down = true; scorch(b.x, b.z, 0.7, 18); }
+            if (b.t < 5 && Math.random() < dt * 9) { fire(b.x + rnd(-0.22, 0.22), 0.08, b.z + rnd(-0.18, 0.18), { s: rnd(0.08, 0.16) }); if (Math.random() < 0.4) smoke(b.x, 0.2, b.z, { s: 0.11, a: 0.5 }); }
+          }
+        } else if (b.mode === 'zap') {
+          if (b.t < 1 && Math.random() < dt * 26) { arc(b.x + rnd(-0.18, 0.18), rnd(0.05, 0.75), b.z + rnd(-0.1, 0.1), b.x + rnd(-0.3, 0.3), rnd(0.05, 0.75), b.z + rnd(-0.2, 0.2), 0.028, [1.6, 4.5, 7], 1, 0.09); if (Math.random() < 0.3) sparks(b.x, 0.4, b.z, 2, 1.8, [1.5, 4, 7]); }
+          if (!b.down && b.t > 1) { b.down = true; decal(F.splat, b.x, b.z, 0.6, { r: 0.09, g: 0.082, b: 0.075, life: 14 }); for (let i = 0; i < 7; i++) smoke(b.x + rnd(-0.15, 0.15), rnd(0.05, 0.45), b.z, { s: rnd(0.1, 0.2), c: [0.09, 0.08, 0.07] }); }
+        }
+      } else if (b.k === 'wreck') {
+        const tr = b.turret;
+        if (tr && !tr.done) {
+          tr.x += tr.vx * dt; tr.z += tr.vz * dt; tr.y += tr.vy * dt; tr.vy -= 9.5 * dt; tr.rot += tr.vr * dt; tr.tilt += tr.vr * 0.7 * dt;
+          if (Math.random() < dt * 28) { fire(tr.x, tr.y + 0.1, tr.z, { s: 0.18, life: 0.28 }); smoke(tr.x, tr.y + 0.1, tr.z, { s: 0.14, life: 1 }); }
+          if (tr.y <= 0 && tr.vy < 0) {
+            tr.y = 0;
+            if (tr.vy < -2) { tr.vy *= -0.3; tr.vx *= 0.4; tr.vz *= 0.4; tr.vr *= 0.35; shakeAt(tr.x, tr.z, 3); sparks(tr.x, 0.05, tr.z, 8, 2); }
+            else { tr.done = true; tr.tilt = 0.25 * b.side; }
+          }
+        }
+        const k = b.r;
+        if (b.t < 10 && Math.random() < dt * (b.t < 5 ? 17 : 7)) fire(b.x + rnd(-k, k) * 0.6, rnd(0.15, 0.4), b.z + rnd(-k, k) * 0.4, { s: rnd(0.4, 0.8) * k });
+        if (b.t < 14 && Math.random() < dt * (b.t < 6 ? 6 : 3)) smoke(b.x + rnd(-0.15, 0.15), 0.4, b.z + rnd(-0.1, 0.1), { s: rnd(0.45, 0.85) * k, life: rnd(1.8, 3.2) });
+        if (b.t < 8 && Math.random() < dt * 5) light(b.x, 0.7, b.z, 0xff6a18, 2.5 * (1 - b.t / 9), 0.35, 3);
+      } else if (b.k === 'burn') {
+        const k = Math.min(1, (b.life - b.t) / 4);
+        if (Math.random() < dt * 14 * k) fire(b.x + rnd(-b.r, b.r), 0.1, b.z + rnd(-b.r, b.r), { s: rnd(0.5, 1.1) * b.r * (0.5 + k * 0.5) });
+        if (Math.random() < dt * 4) smoke(b.x, 0.25, b.z, { s: b.r * rnd(0.7, 1.3), life: rnd(1.8, 3.4), a: 0.75 * k + 0.1 });
+        if (Math.random() < dt * 3 * k) light(b.x, 0.6, b.z, 0xff6a18, 2.2, 0.4, 3);
+      } else if (b.k === 'fall') {
+        b.x += b.vx * dt; b.z += b.vz * dt; b.y += b.vy * dt; b.vy -= b.g * dt; b.f += b.spin * dt;
+        const s = b.big ? 0.45 : 0.2;
+        if (Math.random() < dt * 40) fire(b.x + rnd(-s, s), b.y + rnd(0, 0.3), b.z + rnd(-s, s), { s: rnd(0.8, 1.5) * s, vy: 0.1 });
+        if (Math.random() < dt * 26) smoke(b.x, b.y + 0.15, b.z, { s: s * rnd(0.8, 1.3), life: rnd(1, 2), vy: 0.25 });
+        if (b.big && Math.random() < dt * 3) explode(b.x + rnd(-0.8, 0.8), b.y + rnd(0.2, 0.7), b.z + rnd(-0.4, 0.4), rnd(0.5, 0.9), { noGround: true });
+        if (b.y <= 0) {
+          b.life = b.t;
+          explode(b.x, 0, b.z, b.big ? 2.6 : 1.35, { team: b.team });
+          if (!isWater(b.x, b.z)) body({ k: 'wreck', type: b.type, team: b.team, x: b.x, z: b.z, f: b.f, tf: b.f, r: s + 0.2, life: 14, side: 1 });
+        }
+      } else if (b.k === 'sink') {
+        if (b.t < 2.2 && Math.random() < dt * 3.2) explode(b.x + rnd(-0.6, 0.6), 0.3, b.z + rnd(-0.25, 0.2), rnd(0.45, 0.85), { noGround: true });
+        if (b.t < 3.4 && Math.random() < dt * 8) smoke(b.x + rnd(-0.3, 0.3), 0.3, b.z, { s: rnd(0.2, 0.36) });
+        if (Math.random() < dt * 9) ringP(b.x + rnd(-b.r, b.r), WATER_Y + 0.02, b.z + rnd(-0.2, 0.2), 0.04, rnd(0.18, 0.4), 0.7, [0.6, 0.75, 0.8], false, 0.6);
+      }
+    }
+    function dieVehicle(rec, x, z, cause) {
+      const d = rec.d, big = d.radius >= 0.55 ? 1.35 : d.radius < 0.35 ? 0.55 : 1;
+      if (cause.mode === 'zap') for (let i = 0; i < 9; i++) later(i * 0.05, () => arc(x + rnd(-0.35, 0.35), rnd(0.1, 0.6), z + rnd(-0.3, 0.3), x + rnd(-0.35, 0.35), rnd(0.1, 0.6), z + rnd(-0.3, 0.3), 0.03, [1.6, 4.5, 7], 1, 0.15));
+      if (isWater(x, z) && d.move !== 'amphib') { explode(x, 0, z, big, { team: rec.team }); return; }
+      explode(x, 0.1, z, big * 1.15, { team: rec.team, noGround: true });
+      if (big < 0.7) { debris(x, 0.15, z, 12, 2.6, { trail: true }); scorch(x, z, 0.9, 20); return; }
+      scorch(x, z, big * 2.1, 30); decal(F.splat, x, z, big * 1.5, { r: 0.012, g: 0.01, b: 0.012, a: 0.75, grow: 3, life: 18 });
+      debris(x, 0.3, z, 10, 3, { trail: true, team: rec.team });
+      const b = { k: 'wreck', type: rec.type, team: rec.team, x, z, f: rec.f, tf: rec.tf, r: 0.42 * big, life: 15, side: Math.random() < 0.5 ? -1 : 1 };
+      const tp = model(rec.type).parts.find((p) => p.kind === 'turret');
+      if (tp) { const a = rnd(0, TAU); b.turret = { x, z, y: tp.pivot[1] * unitScale(rec.type), vx: Math.cos(a) * rnd(0.6, 1.7), vz: Math.sin(a) * rnd(0.6, 1.7), vy: rnd(4, 6), rot: rec.tf, tilt: 0, vr: b.side * rnd(5, 11), done: false }; }
+      body(b);
+      later(rnd(0.35, 0.8), () => explode(x + rnd(-0.25, 0.25), 0.25, z + rnd(-0.2, 0.2), big * 0.6, { noGround: true, team: rec.team }));
+    }
+    function dieAircraft(rec, x, z) {
+      const big = rec.type === 'e_zeppelin';
+      explode(x, rec.alt, z, big ? 1.9 : 0.9, { noGround: true, team: rec.team });
+      const sp = big ? 0.45 : 2.1;
+      body({ k: 'fall', type: rec.type, team: rec.team, x, z, y: Math.max(0.3, rec.alt), f: rec.f, vx: Math.cos(rec.f) * sp, vz: Math.sin(rec.f) * sp, vy: big ? 0 : 0.5, g: big ? 0.35 : 1.6, spin: big ? rnd(-0.4, 0.4) : (Math.random() < 0.5 ? -1 : 1) * rnd(3.5, 6), big, life: 9 });
+    }
+    function dieShip(rec, x, z) {
+      explode(x, 0.3, z, 1.6, { noGround: true, team: rec.team });
+      splashFx(x, z, 0.9);
+      decal(F.splat, x, z, 2.2, { r: 0.01, g: 0.008, b: 0.012, a: 0.7, grow: 5, life: 18, wet: true });
+      body({ k: 'sink', type: rec.type, team: rec.team, x, z, f: rec.f, tf: rec.tf, r: 0.65, life: 5.5, list: Math.random() < 0.5 ? -0.55 : 0.55 });
+    }
+    function dieBuilding(rec) {
+      const d = rec.d, W = d.size[0], H = d.size[1], cx = rec.cx, cz = rec.cy;
+      const size = Math.max(W, H);
+      body({ k: 'rubble', type: rec.type, team: rec.team, x: cx, z: cz, w: W, d: H, life: d.role === 'wall' ? 16 : 32, water: !!d.water });
+      if (d.role === 'wall') { explode(cx, 0.2, cz, 0.6, { noGround: true }); debris(cx, 0.3, cz, 10, 2.2); return; }
+      scorch(cx, cz, size * 1.9, 40);
+      body({ k: 'collapse', type: rec.type, team: rec.team, x: cx, z: cz, w: W, d: H, life: 1.7 });
+      explode(cx, 0.6, cz, size * 0.6, { noGround: true, team: rec.team });
+      for (let i = 0; i < 2 + size * 2; i++) later(rnd(0.1, 1.3), () => explode(cx + rnd(-0.45, 0.45) * W, rnd(0.1, 1), cz + rnd(-0.4, 0.4) * H, rnd(0.6, 1.1), { noGround: true, team: rec.team }));
+      later(1.35, () => {
+        explode(cx, 0.2, cz, size * 0.8, { team: rec.team, noGround: true });
+        for (let i = 0; i < size * 10; i++) smoke(cx + rnd(-0.6, 0.6) * W, rnd(0.05, 0.4), cz + rnd(-0.5, 0.5) * H, { vy: rnd(0.1, 0.45), vx: rnd(-0.6, 0.7), vz: rnd(-0.4, 0.4), s: rnd(0.35, 0.65), c: [0.13, 0.095, 0.065], a: 0.82 });
+      });
+      for (let i = 0; i < size; i++) body({ k: 'burn', x: cx + rnd(-0.3, 0.3) * W, z: cz + rnd(-0.3, 0.3) * H, r: rnd(0.2, 0.32), life: rnd(9, 16) });
+    }
+    // wrecks and the fallen, posed as model instances
+    function drawBody(b) {
+      if (!onScreen(b.x, b.z, 3)) return;
+      const fade = clamp(b.life - b.t, 0, 1);
+      if (b.k === 'man') {
+        const dog = !!(CR[b.type] && CR[b.type].quad);
+        let y = b.y || 0, yaw = -b.f, pitch = 0, roll = 0, sx = 1, sy = 1, sz = 1, chr = 0, glow = 0, phase = 0, jx = 0, alpha = 1;
+        const lie = (k) => { if (dog) { roll = b.side * 1.5 * k; } else pitch = b.side * 1.5 * k; y += 0.09 * k; };
+        if (b.mode === 'shot') {
+          if (b.t < 0.22) pitch = Math.sin(b.t / 0.22 * Math.PI) * 0.3; else { const k = clamp((b.t - 0.22) / 0.33, 0, 1); lie(k * k); }
+        } else if (b.mode === 'fire') {
+          if (b.t < 1.9) { phase = b.t * 22; roll = Math.sin(b.t * 17) * 0.2; } else lie(clamp((b.t - 1.9) / 0.35, 0, 1));
+          chr = clamp((b.t - 0.5) * 0.7, 0, 1);
+        } else if (b.mode === 'blast') {
+          if (b.down) lie(1); else { pitch = b.rot; roll = b.rot * 0.4; y += 0.3; }
+        } else if (b.mode === 'zap') {
+          if (b.t > 1.25) return;
+          const ph = (b.t * 22) | 0;
+          chr = b.t > 0.7 || ph % 3 === 0 ? 1 : 0; glow = !chr && ph % 3 === 1 ? 2 : 0;
+          jx = (hash(ph, 3) - 0.5) * 0.09; phase = ph % 2 ? 1.6 : 4.7;
+          if (b.t > 1) sy = Math.max(0.05, 1 - (b.t - 1) * 3.8);
+        } else if (b.mode === 'crush') { sy = 0.09; sx = sz = 1.25; }
+        if (b.life - b.t < 1.6) { alpha = (b.life - b.t) / 1.6; y -= (1 - alpha) * 0.12; }
+        compose(_base, b.x + jx, y, b.z, yaw, pitch, roll, sx, sy, sz);
+        put(b.type, _base.scale(_scl.setScalar(unitScale(b.type))), b.team, { chr, glow, alpha, phase });
+      } else if (b.k === 'wreck') {
+        const water = isWater(b.x, b.z);
+        const jolt = b.t < 0.3 ? Math.sin(b.t / 0.3 * Math.PI) * 0.25 : 0;
+        const y = (water ? WATER_Y : 0) + jolt - (1 - fade) * 0.3;
+        const tr = b.turret;
+        const us = unitScale(b.type);
+        compose(_base, b.x, y, b.z, -b.f, 0.04, b.side * 0.07, us);
+        put(b.type, _base, b.team, { chr: 1, only: tr ? 'body' : null, turret: -(b.tf - b.f) });
+        if (tr) {
+          const p = model(b.type).parts.find((q) => q.kind === 'turret').pivot;
+          compose(_base, tr.x, tr.y - (tr.done ? p[1] - 0.04 : p[1]) * us - (1 - fade) * 0.3, tr.z, -tr.rot, tr.done ? 0 : tr.tilt, tr.done ? tr.tilt : 0, us);
+          _loc.makeTranslation(-p[0], 0, -p[2]); _base.multiply(_loc);
+          if (tr.done) _base.elements[13] = -p[1] * us * 0.75 - (1 - fade) * 0.3;
+          put(b.type, _base, b.team, { chr: 1, only: 'turret' });
+        }
+      } else if (b.k === 'fall') {
+        const roll = Math.sin(b.t * (b.big ? 1.6 : 7)) * (b.big ? 0.22 : 0.7);
+        compose(_base, b.x, b.y, b.z, -b.f, b.big ? -0.08 : -0.35, roll, unitScale(b.type));
+        put(b.type, _base, b.team, { chr: clamp(b.t * 0.8, 0, 0.9), time: b.t });
+      } else if (b.k === 'sink') {
+        const k = b.t / b.life;
+        compose(_base, b.x, WATER_Y + 0.03 - Math.pow(k, 1.5) * 1.3, b.z, -b.f, b.list * 0.5 * Math.min(1, b.t / 3), b.list * Math.min(1, b.t / 3), unitScale(b.type));
+        put(b.type, _base, b.team, { chr: clamp(b.t * 0.7, 0, 0.9), turret: -(b.tf - b.f) });
+      } else if (b.k === 'collapse') {
+        const k = clamp((b.t - 0.25) / (b.life - 0.25), 0, 1);
+        compose(_base, b.x + rnd(-0.03, 0.03), -k * k * (model(b.type).h + 0.1), b.z + rnd(-0.03, 0.03), 0, (hash(b.w, b.x | 0) - 0.5) * 0.5 * k, (hash(b.d, b.z | 0) - 0.5) * 0.5 * k, 1, 1 - k * 0.3, 1);
+        put(b.type, _base, b.team, { chr: clamp(b.t * 0.9, 0, 0.9) });
+      } else if (b.k === 'rubble') {
+        if (b.water && b.t > 3) return;
+        const grow = clamp(b.t * 1.2, 0.05, 1);
+        compose(_base, b.x, (b.water ? WATER_Y : 0) - (1 - clamp((b.life - b.t) / 5, 0, 1)) * 0.3, b.z, 0, 0, 0, b.w, grow * (b.w > 1 ? 1.4 : 1), b.d);
+        put('rubble', _base, b.team, { chr: 0.25 });
+      }
+    }
+
+    // ------------------------------------------------ entities
+    const colorOf = (game, owner) => { const p = owner >= 0 && game.players[owner]; return p ? p.color || MC.PLAYER_COLORS[owner % 8] : NEUTRAL; };
+    const footprint = (e, d) => [e.tx != null ? e.tx : Math.round(e.x - d.size[0] / 2), e.ty != null ? e.ty : Math.round(e.y - d.size[1] / 2)];
+    function canSee(game, pid, e) {
+      if (pid == null || pid < 0 || e.owner === pid) return true;
+      const i = clamp(e.y | 0, 0, map.height - 1) * map.width + clamp(e.x | 0, 0, map.width - 1);
+      const p = game.players[pid];
+      if (e.disguise && e.disguise.type === 'tree') return !p || !p.visible || !!p.visible[i];
+      if (e.kind === 'building' && p && p.explored && p.explored[i] && !e.cloaked) return true;
+      if (MC.canSee) return MC.canSee(game, pid, e);
+      if (e.cloaked) return false;
+      return !p || !p.visible || !!p.visible[i];
+    }
+    const isAlly = (game, pid, owner) => owner === pid || (owner >= 0 && pid >= 0 && game.players[owner] && game.players[pid] && game.players[owner].team === game.players[pid].team);
+    const isFlyer = (d) => d.move === 'air' || d.cat === 'air';
+    const altOf = (e, d) => {
+      if (isFlyer(d)) return (e.altitude != null ? e.altitude : 1) * (d.cat === 'infantry' ? 1.0 : 1.4);
+      return (e.altitude || 0) * 3;
+    };
+    const topOf = (id) => model(id).h;
+
+    // visual size only: models are drawn larger than their sim radius so they read
+    const unitScale = (type) => {
+      if (CR[type]) return type.startsWith('c_') ? 1.5 : 1.28;
+      const d = MC.DEFS[type];
+      return d && d.cat === 'air' ? 1.25 : 1.34;
+    };
+    // remember every entity so that its disappearance can be animated
+    function trackEntities(game, pid) {
+      for (const e of game.entities.values()) {
+        const d = e.def || MC.DEFS[e.type];
+        if (!d || e.dead || e.hp <= 0) continue;
+        let rec = recs.get(e.id);
+        if (!rec) { rec = { id: e.id, dist: 0, x: e.x, y: e.y, yaw: null }; recs.set(e.id, rec); }
+        if (gdt > 0) rec.dist += Math.min(0.5, Math.hypot(e.x - rec.x, e.y - rec.y));
+        rec.type = e.type; rec.d = d; rec.x = e.x; rec.y = e.y; rec.owner = e.owner;
+        rec.f = e.facing || 0; rec.tf = e.turretFacing != null ? e.turretFacing : rec.f;
+        rec.team = color(colorOf(game, e.owner));
+        rec.alt = d.kind === 'unit' ? altOf(e, d) : 0;
+        if (e.champion) {
+          if (rec.level && e.level > rec.level) { ringP(e.x, 0.1, e.y, 0.2, 1.6, 0.8, [5, 3.6, 1], true, 1); for (let i = 0; i < 24; i++) emit(e.x + rnd(-0.3, 0.3), rnd(0, 0.4), e.y + rnd(-0.3, 0.3), { vy: rnd(0.8, 2.2), life: rnd(0.6, 1.3), s0: 0.12, s1: 0.02, f: F.star, r: 6, gg: 4.2, b: 1.2 }); }
+          rec.level = e.level;
+        }
+        rec.hidden = !!e.hidden; rec.selling = e.selling > 0;
+        rec.vis = !e.hidden && canSee(game, pid, e);
+        if (d.kind === 'building') { const fp = footprint(e, d); rec.cx = fp[0] + d.size[0] / 2; rec.cy = fp[1] + d.size[1] / 2; }
+        rec.seen = frameNo;
+      }
+      for (const [id, rec] of recs) if (rec.seen !== frameNo) { recs.delete(id); onGone(game, rec); }
+    }
+
+    function damageFx(e, x, y, z, rad) {
+      const h = e.maxHp ? e.hp / e.maxHp : 1;
+      if (h >= 0.55 || gdt <= 0) return;
+      if (Math.random() < gdt * (h < 0.28 ? 7 : 4)) smoke(x + rnd(-0.08, 0.08), y + rnd(0, 0.15), z, { s: Math.min(0.3, 0.08 + rad * 0.2), c: h < 0.3 ? [0.012, 0.01, 0.009] : [0.09, 0.08, 0.07], life: rnd(0.9, 1.8) });
+      if (h < 0.28 && Math.random() < gdt * 14) fire(x + rnd(-0.1, 0.1), y, z + rnd(-0.08, 0.08), { s: rnd(0.08, 0.2) });
+    }
+
+    function drawUnit(game, view, e, t, anchors) {
+      const d = e.def || MC.DEFS[e.type]; if (!d) return;
+      const rec = recs.get(e.id);
+      const x = e.x, z = e.y;
+      const air = isFlyer(d);
+      const alt = altOf(e, d), dropping = !air && alt > 0.06;
+      let type = e.type, team = rec ? rec.team : color(colorOf(game, e.owner));
+      const mine = isAlly(game, view.playerId, e.owner);
+      const asTree = e.disguise && e.disguise.type === 'tree';
+      if (e.disguise && !asTree && !mine) {
+        const dt = typeof e.disguise === 'string' ? e.disguise : e.disguise.type;
+        if (MC.DEFS[dt]) type = dt;
+        team = color(colorOf(game, e.disguise.owner != null ? e.disguise.owner : view.playerId));
+      }
+      const wet = !air && !dropping && isWater(x, z);
+      const inf = !!CR[type];
+      const moving = !!e.moving;
+      let y = alt;
+      if (air) y += Math.sin(t * 2.4 + e.id) * 0.035;
+      if (wet) y = inf ? -0.52 : WATER_Y + 0.035 + Math.sin(t * 2 + e.id) * 0.014;
+      if (d.submerged && !(e.firingT != null && e.firingT < 1)) y -= 0.07;
+      let alpha = 1;
+      if (e.cloaked) alpha = mine ? 0.55 : 0.3;
+      const face = e.facing || 0, tf = e.turretFacing != null ? e.turretFacing : face;
+      const w = d.weapon && MC.WEAPONS[d.weapon];
+      const recoil = e.firingT != null && e.firingT < 0.14 ? 1 - e.firingT / 0.14 : 0;
+      let ox = 0, oz = 0;
+      if (recoil) { const k = inf ? 0.04 : 0.07; ox = -Math.cos(tf) * recoil * k; oz = -Math.sin(tf) * recoil * k; }
+      const rad = d.radius || 0.3;
+      const glow = e.invulnT > 0 ? 1 : 0;
+      const scaleU = unitScale(type);
+      let phase = 0;
+      if (inf) phase = moving && !air ? (rec ? rec.dist * 9 : t * d.speed * 9) + e.id : 0;
+      else phase = (rec ? rec.dist * 14 : 0) + (type === 'e_squid' ? t * 4 + e.id : 0) + (type === 'm_harvester' && e.order && e.order.type === 'harvest' && !moving ? t * 8 : 0);
+      if (dropping) putAt('chute', x, y + 0.25, z, 0, 1, team);
+      if (asTree || (type === 'm_mirage' && e.cloaked && !moving)) putAt((e.id & 1) ? 'pine' : 'oak', x, 0, z, e.id, 1, WHITE);
+      else {
+        const bob = inf && phase ? Math.abs(Math.sin(phase)) * 0.025 : 0;
+        const roll = d.cat === 'naval' ? Math.sin(t * 1.3 + e.id) * 0.025 : type === 'm_jet' || type === 'm_eagle' ? Math.sin(t * 1.1 + e.id) * 0.06 : 0;
+        const pitch = air && moving && !inf ? -0.08 : 0;
+        compose(_base, x + ox, y + bob, z + oz, -face, pitch, roll, scaleU);
+        put(type, _base, team, { glow: glow || (e._slow > 0 ? 5 : 0), alpha, phase, turret: -(tf - face), time: t + e.id });
+      }
+      // contact shadow and a thin team ring under every unit
+      if (!wet && !asTree) {
+        const sz = inf ? 0.5 * scaleU : clamp(rad * 3.4, 0.9, 2.3);
+        contactS.add(x, 0.033, z, sz * (air ? 0.7 : 1), sz * (air ? 0.7 : 1), 0, F.glow, 0, 0, 0, (air ? 0.35 : 0.8) * alpha, 2);
+        if (!air && alpha > 0.5) {
+          const rs = inf ? 0.56 * scaleU : clamp(rad * 2.9, 0.8, 2);
+          contactS.add(x, 0.036, z, rs, rs, 0, F.team, team.r * 0.8, team.g * 0.8, team.b * 0.8, 0.75, 2);
+        }
+      }
+      if (e.champion) drawAura(e, t);
+      if (d.shieldRadius) addS.add(x, 0.05, z, d.shieldRadius * 2.2, d.shieldRadius * 2.2, -t * 0.1, F.aura, 0.02, 0.12, 0.18, 0.45, 2);
+      const chilled = e._slow > 0;
+      if (chilled && gdt > 0 && Math.random() < gdt * 5) smoke(x + rnd(-0.2, 0.2), rnd(0.1, 0.4), z + rnd(-0.2, 0.2), { s: 0.16, c: [0.5, 0.66, 0.78], a: 0.55, vy: 0.1, life: 0.9 });
+      // muzzle blast, casings and light
+      if (w && e.firingT != null && e.firingT < 0.09 && w.type !== 'bite' && w.type !== 'zap' && w.type !== 'beam' && w.type !== 'ram' && w.type !== 'gas' && w.type !== 'cryo' && w.proj !== 'flame') {
+        const mz = model(type).muzzle.map((v) => v * scaleU);
+        const len = w.damage > 80 ? 0.55 : w.damage > 40 ? 0.4 : 0.22;
+        const c = Math.cos(tf), s = Math.sin(tf);
+        const mx = x + c * mz[0], my = y + mz[1], mzz = z + s * mz[0];
+        addS.add(mx, my, mzz, len * 1.5, len * 1.5, 0, F.glow, 5, 2.6, 0.8, 0.9, 0);
+        addS.line(mx, my, mzz, mx + c * len * 1.3, my, mzz + s * len * 1.3, len * 0.42, 9, 6.5, 2.6, 1);
+        for (const da of [-0.8, 0.8]) addS.line(mx, my, mzz, mx + Math.cos(tf + da) * len * 0.6, my, mzz + Math.sin(tf + da) * len * 0.6, len * 0.22, 7, 3.5, 0.8, 1);
+        if (rec && rec.shotAt !== frameNo - 1) {
+          light(mx, my + 0.15, mzz, 0xffb040, len * 9, 0.12, 1.5 + len * 4);
+          if (w.type === 'bullet') emit(x, my, z, { vx: -s * 1.1 + rnd(-0.3, 0.3), vz: c * 1.1, vy: rnd(1, 2), g: 9, life: 0.7, s0: 0.07, s1: 0.07, f: F.streak, r: 2.2, gg: 1.4, b: 0.4, mode: 1, stretch: 0.04 });
+          if (w.damage > 40) for (let i = 0; i < 5; i++) smoke(mx, my, mzz, { s: rnd(0.08, 0.18), vx: c * rnd(0.3, 1.2), vz: s * rnd(0.3, 1.2), vy: rnd(0.05, 0.3), drag: 2.5, life: rnd(0.5, 1), c: [0.2, 0.18, 0.16], a: 0.55 });
+        }
+        if (rec) rec.shotAt = frameNo;
+      }
+      if (gdt > 0) {
+        if (moving && !air && !wet && !inf && Math.random() < gdt * 9) smoke(x - Math.cos(face) * rad, 0.08, z - Math.sin(face) * rad, { vy: rnd(0.08, 0.25), vx: rnd(-0.15, 0.15), vz: rnd(-0.15, 0.15), life: rnd(0.6, 1.2), s: rad * 0.35, c: [0.2, 0.15, 0.095], a: 0.5 });
+        if (moving && wet && !inf && Math.random() < gdt * 18) {
+          const c = Math.cos(face), s = Math.sin(face);
+          for (const a of [-1, 1]) emit(x - c * rad * 1.3, WATER_Y + 0.02, z - s * rad * 1.3, { vx: -s * a * 0.45, vz: c * a * 0.45, life: 1.1, s0: rad * 0.4, s1: rad * 1.2, f: F.smoke, add: false, r: 0.6, gg: 0.75, b: 0.8, a: 0.6, mode: 2 });
+        }
+      }
+      if (type === 'e_teslatank' && hash((t * 8) | 0, e.id) > 0.7) arc(x, y + 0.81, z, x + rnd(-0.4, 0.4), y + 0.35, z + rnd(-0.4, 0.4), 0.022, [1.5, 4, 6], 1);
+      if (air && !inf && type !== 'e_zeppelin') addS.add(x - Math.cos(face) * 0.55, y + 0.1, z - Math.sin(face) * 0.55, 0.34, 0.34, 0, F.glow, 0.6, 2.2, 5, 0.8, 0);
+      damageFx(e, x, y + (inf ? 0.4 : 0.4), z, rad);
+      if (e.mindControlledBy) { addS.add(x, y + 1, z, 0.3, 0.3, 0, F.glow, 4, 0.4, 0.2, 0.9, 0); for (let i = 0; i < 2; i++) { const p = (t * 1.4 + i / 2) % 1; addS.add(x, y + 1, z, 0.2 + p * 0.5, 0.2 + p * 0.5, 0, F.ring, 4, 0.6, 0.4, 1 - p, 0); } }
+      anchors.set(e.id, [x, y + (dropping ? 1.1 : 0), z, topOf(type) * scaleU]);
+    }
+
+    function drawBuildingEnt(game, view, e, t, anchors) {
+      const d = e.def || MC.DEFS[e.type]; if (!d) return;
+      const [tx, ty] = footprint(e, d);
+      const cx = tx + d.size[0] / 2, cz = ty + d.size[1] / 2, W = d.size[0], H = d.size[1];
+      const rec = recs.get(e.id);
+      let team = rec ? rec.team : color(colorOf(game, e.owner));
+      if (e.disguise && !isAlly(game, view.playerId, e.owner)) team = color(NEUTRAL);
+      const ba = e.buildAnim != null ? clamp(e.buildAnim, 0, 1) : 1;
+      const sell = e.selling || 0;
+      const up = Math.max(0.03, Math.min(ba, 1 - sell));
+      const glow = e.invulnT > 0 ? 1 : 0, alpha = e.cloaked ? 0.55 : 1;
+      let top = 0.8;
+      if (up > 0.6 && !d.water) contactS.add(cx, 0.033, cz, W * 1.32, H * 1.32, 0, F.box, 0, 0, 0, d.role === 'wall' ? 0.5 : 0.72, 2);
+      if (d.role === 'wall') {
+        const f = d.faction === 'ember' ? 'e' : 'm';
+        compose(_base, cx, (up - 1) * 0.8, cz, 0, 0, 0);
+        put('wallpost:' + f, _base, team, { glow, alpha });
+        const has = (a, b) => walls.has(a + ',' + b);
+        for (const [dx, dy, yaw] of [[1, 0, 0], [0, -1, Math.PI / 2], [-1, 0, Math.PI], [0, 1, -Math.PI / 2]]) if (has(tx + dx, ty + dy)) putAt('wallarm:' + f, cx, (up - 1) * 0.8, cz, yaw, 1, team, { glow, alpha });
+      } else {
+        const m = model(e.type);
+        top = m.h;
+        const powered = !(d.needsPower || d.super) || !(game.players[e.owner] && game.players[e.owner].lowPower);
+        const aim = e.turretFacing != null ? e.turretFacing : e.facing != null ? e.facing : 1.2;
+        const live = ba >= 1 && !sell;
+        const y = -(1 - up) * (m.h * 0.92);
+        compose(_base, cx, y, cz, 0, 0, 0);
+        put(e.type, _base, team, { glow, alpha, turret: -aim, time: powered && live ? t + (e.id % 17) * 0.31 : 0 });
+        if (up < 1) {
+          compose(_base, cx, 0, cz, 0, 0, 0, W * 0.94, m.h * Math.min(1, up + 0.25), H * 0.94);
+          put('scaffold', _base, WHITE);
+          if (gdt > 0 && Math.random() < gdt * 14) sparks(cx + rnd(-0.45, 0.45) * W, rnd(0.1, m.h * up + 0.1), cz + H * 0.47, 3, 1.4, [6, 4.5, 2]);
+          if (gdt > 0 && Math.random() < gdt * 7) smoke(cx + rnd(-0.5, 0.5) * W, 0.08, cz + H * 0.5, { vy: 0.2, life: 0.9, s: 0.22, c: [0.2, 0.15, 0.09], a: 0.6 });
+        }
+        if (live && powered) buildingFx(game, e, d, cx, cz, t + (e.id % 17) * 0.31);
+        const w = d.weapon && MC.WEAPONS[d.weapon];
+        if (w && e.firingT != null && e.firingT < 0.09 && w.type !== 'beam' && w.type !== 'zap') {
+          const mz = m.muzzle, c = Math.cos(aim), s = Math.sin(aim), mx = cx + c * mz[0], mzz = cz + s * mz[0];
+          addS.add(mx, mz[1], mzz, 0.7, 0.7, 0, F.glow, 5, 2.6, 0.8, 0.9, 0);
+          addS.line(mx, mz[1], mzz, mx + c * 0.55, mz[1], mzz + s * 0.55, 0.2, 9, 6.5, 2.6, 1);
+          light(mx, mz[1] + 0.2, mzz, 0xffb040, 4, 0.1, 3);
+        }
+        const hr = e.maxHp ? e.hp / e.maxHp : 1;
+        if (hr < 0.55) {
+          damageFx(e, cx - W * 0.2, top * 0.55, cz, W * 0.5);
+          if (hr < 0.4 && W > 1) damageFx(e, cx + W * 0.24, top * 0.35, cz + H * 0.15, W * 0.4);
+        }
+      }
+      if (d.garrison && e.passengers && e.passengers.length) {
+        const ent = game.entities.get(e.passengers[0]);
+        putAt('flag', cx + W * 0.36, 0, cz + H * 0.3, 0, 1, ent ? color(colorOf(game, ent.owner)) : team);
+      }
+      if (d.faction === 'neutral' && d.capturable && e.owner >= 0) putAt('flag', cx - W * 0.42, 0, cz + H * 0.38, 0, 1, team);
+      anchors.set(e.id, [cx, 0, cz, top]);
+    }
+
+    // glows, smoke plumes and arcs that make buildings feel alive
+    function buildingFx(game, e, d, cx, cz, t) {
+      const plume = (x, y, z, rate, c, s) => { if (gdt > 0 && Math.random() < gdt * rate) smoke(cx + x, y, cz + z, { c, s: s || 0.18, vy: rnd(0.45, 0.8), vx: rnd(0.15, 0.4), vz: rnd(-0.1, 0.05), life: rnd(1.6, 3), a: 0.6 }); };
+      const glow = (x, y, z, s, r_, g_, b_, a) => addS.add(cx + x, y, cz + z, s, s, 0, F.glow, r_, g_, b_, a, 0);
+      const zap = (x, y, z, rate, reach) => { if (hash((t * rate) | 0, e.id) > 0.55) arc(cx + x, y, cz + z, cx + x + rnd(-reach, reach), y - rnd(0.3, 0.8), cz + z + rnd(-reach, reach), 0.022, [1.5, 4, 6.5], 1); };
+      const DARK = [0.03, 0.026, 0.023], PALE = [0.35, 0.34, 0.33];
+      let charge = 0;
+      if (d.super) { const p = game.players[e.owner]; const s = p && p.supers && p.supers[d.super]; charge = s ? clamp(s.ready ? 1 : s.charge || 0, 0, 1) : 0; }
+      switch (e.type) {
+        case 'e_hq': plume(-1.05, 1.75, 0.55, 3, DARK); glow(0, 0.35, 1.35, 0.9, 3, 1.2, 0.2, 0.5 + Math.sin(t * 5) * 0.15); break;
+        case 'e_power': plume(-0.55, 1.4, -0.4, 4, DARK, 0.22); plume(-0.02, 1.6, -0.5, 4, DARK, 0.22); glow(-0.3, 0.3, 0.9, 0.7, 3, 1, 0.15, 0.5 + Math.sin(t * 9) * 0.2); break;
+        case 'm_power': for (const x of [-0.46, 0.46]) glow(x, 0.55, 0.25, 0.7, 0.3, 2.2, 3.5, 0.35 + Math.sin(t * 6 + x) * 0.15); break;
+        case 'e_refinery': plume(-1.15, 1.9, -1, 4, DARK, 0.24); plume(-0.7, 1.55, -1.12, 3, DARK); break;
+        case 'm_refinery': plume(-0.92, 1.35, -0.75, 1.5, PALE, 0.12); plume(-0.35, 1.35, -0.75, 1.5, PALE, 0.12); break;
+        case 'e_barracks': plume(0.55, 1.2, -0.35, 2, PALE, 0.09); break;
+        case 'm_factory': plume(1.15, 1.55, -1.1, 2, PALE, 0.14); break;
+        case 'e_factory': plume(-1.1, 2.1, -1.15, 5, DARK, 0.3); plume(-0.55, 1.75, -1.2, 4, DARK, 0.24); if (hash((t * 14) | 0, 3) > 0.7) { glow(0, 0.3, 0.75, 0.5, 6, 3.5, 1, 1); if (gdt > 0 && Math.random() < 0.2) sparks(cx, 0.35, cz + 0.65, 3, 1.3); } break;
+        case 'e_tech': zap(-0.7, 2.14, -0.2, 8, 0.5); glow(-0.7, 2.14, -0.2, 0.6, 0.5, 2.5, 4, 0.6 + Math.sin(t * 6) * 0.25); plume(0.45, 1.35, -0.3, 1.5, [0.1, 0.2, 0.05], 0.12); break;
+        case 'm_tech': glow(-0.7, 1.3, -0.1, 1.4, 0.2, 1.4, 2.4, 0.25 + Math.sin(t * 2) * 0.12); break;
+        case 'm_prism': { const s = 0.7 + Math.sin(t * 3) * 0.12 + (e.firingT != null && e.firingT < 0.3 ? 1.2 - e.firingT * 4 : 0); glow(0, 1.46, 0, s, 0.5, 3, 4.5, 0.6); break; }
+        case 'e_tesla': zap(0, 1.6, 0, 7, 0.5); glow(0, 1.6, 0, 0.6 + (e.firingT != null && e.firingT < 0.3 ? 1.4 - e.firingT * 4.5 : 0), 0.6, 2.6, 5, 0.65 + Math.sin(t * 9) * 0.2); break;
+        case 'e_reactor': for (const x of [-0.75, 0.75]) plume(x, 1.7, -0.55, 4, [0.45, 0.44, 0.42], 0.36); glow(0, 1.1, 0.85, 0.9, 0.8, 3.5, 0.3, 0.35 + Math.pow(Math.max(0, Math.sin(t * 3)), 4) * 0.5); break;
+        case 'e_vats': for (const z of [-0.65, 0.62]) { glow(0, 1.0, z, 0.9, 0.3, 1.5, 0.15, 0.2 + Math.sin(t * 2 + z) * 0.06); plume(0, 1.05, z, 1.2, [0.14, 0.28, 0.06], 0.18); } break;
+        case 'm_cloud': for (const x of [-0.4, 0.4]) plume(x, 1.15, -0.15, 3.5, [0.3, 0.34, 0.38], 0.3); break;
+        case 'm_super_blink': glow(0, 1.2, 0, 0.6 + charge * 2, 2.2, 0.6, 5, charge * 0.8); for (let i = 0; i < 6; i++) { const a = t * 1.8 + i * TAU / 6; glow(Math.cos(a) * 0.72, 0.45, 0.05 + Math.sin(a) * 0.72, 0.28, 2.4, 0.8, 5, 0.3 + charge * 0.7); } break;
+        case 'm_super_storm': glow(0, 2.55, 0, 0.6 + charge * 1.4, 1.2, 2, 5.5, charge * 0.85); if (hash((t * 7) | 0, 11) > 0.92 - charge * 0.55) { const s = Math.random() < 0.5 ? -1 : 1; arc(cx, 2.55, cz, cx + s * 1.02, 1.52, cz + (Math.random() < 0.5 ? -0.95 : 0.95), 0.025, [2, 3.5, 7], 1); } break;
+        case 'e_super_shield': glow(0, 1.2, 0, 1.6 + charge, 4, 1.8, 0.2, charge * (0.4 + Math.sin(t * 3) * 0.12)); break;
+        case 'e_super_comet': glow(0, 2.15, 0, 0.3 + charge * 0.5, 5, 0.6, 0.2, charge * (0.6 + Math.sin(t * 8) * 0.4)); plume(-0.7, 0.6, 0.2, 1.5, PALE, 0.2); plume(0.7, 0.6, 0.2, 1.5, PALE, 0.2); break;
+        case 'n_house': plume(-0.4, 1.45, -0.3, 1.5, DARK, 0.12); break;
+        case 'n_well': glow(-0.45, 1.0, -0.3, 0.45, 5, 2, 0.3, 0.7 + Math.sin(t * 17) * 0.2); plume(-0.45, 1.1, -0.3, 2.5, DARK, 0.14); break;
+        case 'n_tower': glow(Math.cos(t * 1.2) * 0.45, 1.47, Math.sin(t * 1.2) * 0.45, 0.45, 4, 3.6, 2.4, 0.8); break;
+      }
+    }
+
+    // ------------------------------------------------ champion abilities
+    // colour (additive), dust/gas colour and flavour per champion
+    const STYLE = {
+      c_vane: { c: [5, 3.4, 0.9], d: [0.2, 0.16, 0.1], kind: 'rally' }, c_roe: { c: [6, 2.2, 0.3], d: [0.03, 0.02, 0.018], kind: 'fire' },
+      c_quinn: { c: [0.7, 3.6, 5], d: [0.18, 0.26, 0.3], kind: 'shield' }, c_marr: { c: [3.4, 4, 5], d: [0.24, 0.24, 0.24], kind: 'air' },
+      c_korr: { c: [4.5, 1.2, 0.5], d: [0.2, 0.17, 0.13], kind: 'quake' }, c_sahra: { c: [4.5, 3, 1.2], d: [0.42, 0.3, 0.15], kind: 'sand' },
+      c_nettle: { c: [1.2, 4.2, 0.4], d: [0.16, 0.3, 0.05], kind: 'gas' }, c_hakon: { c: [1.6, 3.4, 5.5], d: [0.55, 0.68, 0.78], kind: 'frost' },
+    };
+    const styleOf = (f) => {
+      const s = STYLE[f.champion];
+      if (s) return s;
+      const id = String(f.ability || '').toLowerCase();
+      if (/fire|flame|burn|inferno|cinder/.test(id)) return STYLE.c_roe;
+      if (/gas|poison|toxic|blight|plague/.test(id)) return STYLE.c_nettle;
+      if (/frost|ice|cryo|freez|winter/.test(id)) return STYLE.c_hakon;
+      if (/shield|ward|field|barrier/.test(id)) return STYLE.c_quinn;
+      if (/air|strike|bomb|dive|strafe/.test(id)) return STYLE.c_marr;
+      return STYLE.c_vane;
+    };
+    const has2 = (f) => f.x2 != null && f.y2 != null && Math.hypot(f.x2 - f.x, f.y2 - f.y) > 0.4;
+    // seconds until a strike lands (the sim draws its own explosion then)
+    const DELAY = { volley: 1, magma: 0.4, airstrike: 1.8, quake: 0.2, stasis: 0.3, snare: 0.4, whiteout: 0.5 };
+    function abilityBurst(f) {
+      const wait = DELAY[f.ability] || 0, R = clamp(f.size || 2, 0.5, 9), tx = has2(f) ? f.x2 : f.x, tz = has2(f) ? f.y2 : f.y;
+      if (f.ability === 'volley' || f.ability === 'airstrike') for (let i = 0; i < 9; i++) later(Math.max(0, wait - 0.35) + i * 0.035, () => { const x = tx + rnd(-0.75, 0.75) * R, z = tz + rnd(-0.75, 0.75) * R; emit(x - 2.4, 6, z, { vx: 8, vy: -20, life: 0.3, s0: 0.11, s1: 0.11, f: F.streak, r: 6, gg: 4, b: 1.6, mode: 1, stretch: 0.06 }, true); });
+      if (f.ability === 'nanite') for (let i = 0; i < 24; i++) { const x = tx + rnd(-0.8, 0.8) * R, z = tz + rnd(-0.8, 0.8) * R; emit(x, rnd(0.1, 0.6), z, { vy: rnd(0.4, 1), life: rnd(0.7, 1.3), s0: 0.16, s1: 0.05, f: F.star, r: 0.8, gg: 4.5, b: 2 }); }
+      if (wait > 0.15) { flashP(f.x, 0.6, f.y, 1, 0.2, styleOf(f).c); later(wait, () => impact(f)); } else impact(f);
+    }
+    function impact(f) {
+      const s = styleOf(f), R = clamp(f.size || 2, 0.5, 9);
+      const tx = has2(f) ? f.x2 : f.x, tz = has2(f) ? f.y2 : f.y;
+      if (!DELAY[f.ability]) flashP(f.x, 0.6, f.y, 1.6, 0.25, s.c);
+      light(tx, 1.2, tz, new THREE.Color(s.c[0] / 6, s.c[1] / 6, s.c[2] / 6).getHex(), 18, 0.7, R * 2 + 3);
+      ringP(tx, 0.1, tz, 0.2, R, 0.55, [s.c[0] * 0.4, s.c[1] * 0.4, s.c[2] * 0.4], true, 0.75);
+      const n = Math.round((14 + R * 9) * capScale);
+      for (let i = 0; i < n; i++) {
+        const a = rnd(0, TAU), q = Math.sqrt(Math.random()) * R, x = tx + Math.cos(a) * q, z = tz + Math.sin(a) * q;
+        if (s.kind === 'fire') { fire(x, rnd(0.05, 0.3), z, { s: rnd(0.35, 0.8), life: rnd(0.4, 1.1), t: -q * 0.08 }); if (i % 3 === 0) smoke(x, 0.3, z, { s: rnd(0.3, 0.6), t: -rnd(0.2, 0.7) }); }
+        else if (s.kind === 'gas') smoke(x, rnd(0.1, 0.4), z, { s: rnd(0.35, 0.75), c: s.d, a: 0.65, vy: rnd(0.02, 0.2), vx: rnd(-0.15, 0.15), life: rnd(1.6, 3.2) });
+        else if (s.kind === 'frost') { sparks(x, 0.1, z, 1, 1.2, s.c); if (i % 2 === 0) smoke(x, 0.1, z, { s: rnd(0.25, 0.55), c: s.d, a: 0.6, vy: 0.1, life: rnd(1, 2.2) }); }
+        else if (s.kind === 'sand' || s.kind === 'quake') smoke(x, 0.1, z, { s: rnd(0.3, 0.65), c: s.d, a: 0.75, vy: rnd(0.1, 0.6), vx: -Math.sin(a) * (s.kind === 'sand' ? 1.6 : 0.2), vz: Math.cos(a) * (s.kind === 'sand' ? 1.6 : 0.2), drag: 1.2, life: rnd(0.8, 1.8), t: -q * 0.05 });
+        else emit(x, rnd(0.05, 0.3), z, { vy: rnd(0.6, 1.8), life: rnd(0.5, 1.3), s0: rnd(0.08, 0.18), s1: 0.02, f: F.glow, r: s.c[0], gg: s.c[1], b: s.c[2] });
+      }
+      if (s.kind === 'quake') { debris(tx, 0.1, tz, 16, 2.6); shakeAt(tx, tz, 8); ringP(tx, 0.08, tz, 0.2, R * 1.2, 0.9, [0.3, 0.24, 0.17], false, 0.7); }
+      if (s.kind === 'frost') decal(F.splat, tx, tz, R * 1.7, { r: 0.55, g: 0.72, b: 0.85, a: 0.6, life: 6, grow: 0.5 });
+      if (s.kind === 'gas') decal(F.splat, tx, tz, R * 1.6, { r: 0.09, g: 0.16, b: 0.02, a: 0.55, life: 7, grow: 1 });
+      if (s.kind === 'fire') scorch(tx, tz, R * 1.8, 14);
+    }
+    // lasting part of an ability: ground sigil, light pillar, beam to the target
+    function drawAbility(f) {
+      const s = styleOf(f), age = f.t || 0, dur = f.dur || 0.8, p = clamp(age / dur, 0, 1), q = 1 - p;
+      const R = clamp(f.size || 2, 0.5, 9), tx = has2(f) ? f.x2 : f.x, tz = has2(f) ? f.y2 : f.y;
+      const c = s.c, a = Math.min(1, q * 2.5) * Math.min(1, age * 6 + 0.2);
+      addS.add(tx, 0.07, tz, R * 2.15, R * 2.15, age * 0.8, F.aura, c[0] * 0.3, c[1] * 0.3, c[2] * 0.3, a, 2);
+      if (has2(f) && age < 0.6) { addS.line(f.x, 0.6, f.y, tx, 0.3, tz, 0.28, c[0] * 0.4, c[1] * 0.4, c[2] * 0.4, q); addS.line(f.x, 0.6, f.y, tx, 0.3, tz, 0.08, c[0], c[1], c[2], q); }
+      if (age < 0.5) addS.line(f.x, 0.1, f.y, f.x, 4.2, f.y, 0.5 * (1 - age * 2) + 0.05, c[0] * 0.5, c[1] * 0.5, c[2] * 0.5, 1 - age * 2);
+      if (s.kind === 'shield') for (let i = 0; i < 3; i++) addS.add(tx, 0.15 + i * 0.35, tz, R * (2 - i * 0.35), R * (2 - i * 0.35), 0, F.ring, c[0] * 0.14, c[1] * 0.14, c[2] * 0.14, a, 2);
+      if (gdt > 0) {
+        if (s.kind === 'gas' && Math.random() < gdt * 12) smoke(tx + rnd(-0.7, 0.7) * R, 0.2, tz + rnd(-0.7, 0.7) * R, { s: rnd(0.4, 0.8), c: s.d, a: 0.5 * q, vy: 0.08, life: 1.6 });
+        if (s.kind === 'fire' && q > 0.2 && Math.random() < gdt * 18) fire(tx + rnd(-0.7, 0.7) * R, 0.1, tz + rnd(-0.7, 0.7) * R, { s: rnd(0.3, 0.6) });
+        if (s.kind === 'rally' && Math.random() < gdt * 14) emit(tx + rnd(-0.8, 0.8) * R, 0.1, tz + rnd(-0.8, 0.8) * R, { vy: rnd(0.5, 1.1), life: 0.8, s0: 0.09, s1: 0.02, f: F.star, r: c[0], gg: c[1], b: c[2] });
+      }
+    }
+    // champion on the field: aura circle at its feet
+    function drawAura(e, t) {
+      const s = STYLE[e.type] || STYLE.c_vane, R = e.auraRadius || 0;
+      if (R > 0) addS.add(e.x, 0.055, e.y, R * 2.2, R * 2.2, t * 0.12, F.aura, s.c[0] * 0.09, s.c[1] * 0.09, s.c[2] * 0.09, 0.4, 2);
+      addS.add(e.x, 0.06, e.y, 1.25, 1.25, -t * 0.7, F.aura, s.c[0] * 0.2, s.c[1] * 0.2, s.c[2] * 0.2, 0.7, 2);
+      const lv = clamp(e.level || 1, 1, 5);
+      if (gdt > 0 && Math.random() < gdt * lv * 1.6) emit(e.x + rnd(-0.25, 0.25), rnd(0.05, 0.3), e.y + rnd(-0.2, 0.2), { vy: rnd(0.4, 0.9), life: 0.8, s0: 0.06, s1: 0.015, f: F.glow, r: s.c[0], gg: s.c[1], b: s.c[2] });
+    }
+
+    // ------------------------------------------------ projectiles and effects
+    function drawProjectile(p, t) {
+      const k = p.kind, x = p.x, z = p.y;
+      let hz = p.z || 0;
+      if (!hz && (k === 'arc' || k === 'missile' || k === 'bomb')) hz = Math.sin(clamp(p.t || 0, 0, 1) * Math.PI) * (k === 'bomb' ? 0.4 : 2);
+      const y = clamp(hz, 0, 8) * 1.2 + (k === 'torpedo' ? WATER_Y + 0.02 : 0.42);
+      const dx = (p.tx != null ? p.tx : p.x) - (p.sx != null ? p.sx : p.x), dz = (p.ty != null ? p.ty : p.y) - (p.sy != null ? p.sy : p.y);
+      const L = Math.hypot(dx, dz) || 1, ux = dx / L, uz = dz / L;
+      let uy = 0;
+      if (k === 'arc' || k === 'missile') uy = Math.cos(clamp(p.t || 0, 0, 1) * Math.PI) * 2.4 * Math.PI / L;
+      const n = Math.hypot(1, uy), vx = ux / n, vy = uy / n, vz = uz / n;
+      const streak = (len, w, r_, g_, b_, a) => addS.line(x - vx * len, y - vy * len, z - vz * len, x, y, z, w, r_, g_, b_, a);
+      if (k === 'flame') {
+        for (let i = 0; i < 5; i++) { const b = i * 0.16, w = 0.42 - i * 0.055; addS.add(x - vx * b, y - vy * b, z - vz * b, w, w, t * 9 + i * 2, FLAMES[(i + ((t * 14) | 0)) % 3], 4.5, 1.8 - i * 0.22, 0.35, 0.95 - i * 0.12, 0); }
+        return;
+      }
+      if (k === 'gas') {
+        for (let i = 0; i < 4; i++) { const b = i * 0.2, w = 0.3 + i * 0.09; alphaS.add(x - vx * b, y - vy * b, z - vz * b, w, w, i * 2 + t * 2, SMOKES[i % 3], 0.2, 0.34, 0.05, 0.75 - i * 0.12, 0); }
+        addS.add(x, y, z, 0.2, 0.2, 0, F.glow, 0.8, 2.4, 0.2, 0.7, 0);
+        return;
+      }
+      if (k === 'cryo') { streak(0.7, 0.16, 0.6, 1.8, 3.5, 0.8); streak(0.35, 0.06, 5, 8, 9, 1); addS.add(x, y, z, 0.4, 0.4, t * 5, F.star, 2, 4.5, 6, 1, 0); return; }
+      if (k === 'bullet' || k === 'tracer') { streak(0.65, 0.11, 2.4, 0.8, 0.1, 0.8); streak(0.4, 0.045, 9, 7, 3, 1); }
+      else if (k === 'flak') { streak(0.45, 0.085, 6, 3, 0.6, 1); addS.add(x, y, z, 0.28, 0.28, 0, F.glow, 5, 2.4, 0.5, 0.9, 0); }
+      else if (k === 'shell') { streak(0.95, 0.19, 2.2, 0.6, 0.05, 0.6); streak(0.5, 0.085, 9, 6, 2, 1); addS.add(x, y, z, 0.36, 0.36, 0, F.glow, 6, 3.6, 0.8, 0.9, 0); }
+      else if (k === 'bomb') { compose(_base, x, y, z, -Math.atan2(dz, dx), -1.3, 0, 0.3); put('warhead', _base, WHITE); }
+      else if (k === 'torpedo') {
+        if (gdt > 0 && Math.random() < gdt * 30) emit(x - ux * 0.2, WATER_Y + 0.02, z - uz * 0.2, { life: 0.9, s0: 0.1, s1: 0.3, f: F.smoke, add: false, r: 0.7, gg: 0.82, b: 0.86, a: 0.7, mode: 2 });
+        compose(_base, x, WATER_Y, z, -Math.atan2(dz, dx), 0, 0, 0.22); put('warhead', _base, WHITE);
+      } else {
+        const big = k === 'missile' ? 1.7 : 1;
+        if (gdt > 0 && Math.random() < gdt * 45) smoke(x - vx * 0.22 * big, y - vy * 0.22, z - vz * 0.22 * big, { vy: rnd(-0.05, 0.15), vx: rnd(-0.1, 0.1), vz: rnd(-0.1, 0.1), life: rnd(0.6, 1.3), s: 0.085 * big, c: [0.3, 0.28, 0.26], a: 0.75 });
+        if (k === 'arc') { streak(0.55, 0.075, 4, 2, 0.6, 0.8); compose(_base, x, y, z, -Math.atan2(dz, dx), Math.asin(vy), 0, 0.14); put('warhead', _base, WHITE); addS.add(x, y, z, 0.22, 0.22, 0, F.glow, 5, 2, 0.3, 0.8, 0); }
+        else {
+          compose(_base, x, y, z, -Math.atan2(dz, dx), Math.asin(vy), 0, 0.17 * big); put('warhead', _base, WHITE);
+          addS.add(x - vx * 0.2 * big, y - vy * 0.2 * big, z - vz * 0.2 * big, 0.42 * big, 0.42 * big, 0, F.glow, 7, 3, 0.5, 1, 0);
+          streak(0.55 * big, 0.11 * big, 6, 2.4, 0.3, 0.9);
+        }
+      }
+    }
+    const isWarning = (f) => f.kind === 'ring' && (f.dur || 0) >= 3;
+    const hexRGB = (h, k) => { const c = color(h || '#ffffff'); return [c.r * k, c.g * k, c.b * k]; };
+
+    // turn newly created sim effects into particles
+    function ingest(game, vis) {
+      for (const f of game.effects || []) {
+        if (seenFx.has(f)) continue;
+        seenFx.add(f);
+        if (f.kind === 'corpse' || (f.kind === 'debris' && seenDeath.has(f))) continue;
+        if (!vis(f.x, f.y) && f.kind !== 'nuke') continue;
+        const x = f.x, z = f.y, size = clamp(f.size || 0.5, 0.05, 9);
+        switch (f.kind) {
+          case 'explosion':
+            explode(x, 0.05, z, clamp(size, 0.5, 3.5));
+            if (f.color === '#cbd5ff') { flashP(x, 0.5, z, 3, 0.22, [3, 4, 8]); light(x, 1, z, 0x8090ff, 30, 0.3, 8); }
+            break;
+          case 'nuke': megaBoom(x, z, Math.max(3, size)); break;
+          case 'muzzle': break;   // drawn from the shooter
+          case 'ability': abilityBurst(f); break;
+          case 'hit':
+            if (isWater(x, z)) { splashFx(x, z, size * 0.25); break; }
+            if (size >= 0.7) { explode(x, 0.2, z, 0.6, { noGround: true, quiet: true }); if (Math.random() < 0.7) scorch(x + rnd(-0.1, 0.1), z, rnd(0.6, 0.9), 16); }
+            else { flashP(x, 0.3, z, 0.34, 0.08); sparks(x, 0.3, z, 4, 1.8); smoke(x, 0.1, z, { s: 0.1, vy: 0.35, life: 0.5, c: [0.18, 0.13, 0.08], a: 0.7 }); }
+            break;
+          case 'spark': sparks(x, 0.3, z, 7, 1.9, hexRGB(f.color, 6)); flashP(x, 0.3, z, 0.4, 0.1, hexRGB(f.color, 3)); break;
+          case 'debris': debris(x, 0.2, z, Math.round(4 + size * 4), 2.2); break;
+          case 'smoke': for (let i = 0; i < 4 + size * 3; i++) smoke(x + rnd(-size, size) * 0.5, rnd(0, 0.35), z + rnd(-size, size) * 0.4, { t: -rnd(0, 0.6), s: rnd(0.25, 0.45) }); break;
+          case 'splash': splashFx(x, z, size * 0.7); break;
+          case 'beam': if (size >= 0.5) light(f.x2, 0.6, f.y2, 0x40d0ff, 10, 0.3, 4); break;
+          case 'zap': light(f.x2 != null ? f.x2 : x, 0.8, f.y2 != null ? f.y2 : z, 0x60b8ff, size >= 2.5 ? 40 : 10, 0.25, size >= 2.5 ? 9 : 4); break;
+          case 'warp': flashP(x, 0.4, z, size * 1.6, 0.3, [3.5, 1.2, 7]); light(x, 0.8, z, 0x9040ff, 16, 0.6, 5); sparks(x, 0.4, z, 16, 2.4, [3, 1.2, 7]); break;
+        }
+      }
+    }
+    // effects that persist for their lifetime are redrawn every frame
+    function drawEffect(f) {
+      const x = f.x, z = f.y, age = f.t || 0, dur = f.dur || 0.6, p = clamp(age / dur, 0, 1), q = 1 - p;
+      const size = clamp(f.size || 0.5, 0.05, 9);
+      const x2 = f.x2 != null ? f.x2 : x, z2 = f.y2 != null ? f.y2 : z;
+      const seed = ((f.x * 97 + f.y * 57) * 3) | 0;
+      switch (f.kind) {
+        case 'beam': {
+          if (size < 0.5) { addS.line(x, 0.42, z, x2, 0.35, z2, 0.07, 3, 1.6, 0.5, q * 0.8); addS.line(x, 0.42, z, x2, 0.35, z2, 0.025, 8, 7, 4, q); break; }
+          const y = size >= 1.3 ? 1.46 : 0.6, w = size;
+          addS.line(x, y, z, x2, 0.35, z2, (0.45 * q + 0.14) * w, 0.2, 1.6, 2.4, q * 0.8);
+          addS.line(x, y, z, x2, 0.35, z2, (0.18 * q + 0.04) * w, 2, 6.5, 8, q);
+          addS.line(x, y, z, x2, 0.35, z2, 0.05, 10, 10, 10, q);
+          addS.add(x2, 0.4, z2, 0.8 * q + 0.3, 0.8 * q + 0.3, 0, F.glow, 2, 6, 9, q, 0); addS.add(x, y, z, 0.6, 0.6, 0, F.glow, 2, 5, 8, q, 0);
+          if (gdt > 0 && Math.random() < 0.5) sparks(x2, 0.35, z2, 2, 2.2, [3, 6, 8]);
+          break;
+        }
+        case 'zap': {
+          const tall = size >= 2.5, sy = tall ? 6.5 : size >= 1.3 ? 1.6 : 0.75;
+          for (let k = 0; k < (tall ? 3 : 2); k++) arc(x + (tall ? (k - 1) * 0.5 : 0), sy, z, x2, tall ? 0.05 : 0.35, z2, (tall ? 0.085 : 0.035) * (k ? 0.6 : 1), [2.2, 4.5, 8], Math.min(1, q * 1.6));
+          addS.add(x2, 0.3, z2, tall ? 2.6 : 0.8, tall ? 2.6 : 0.8, 0, F.glow, 1.5, 3.5, 8, q, 0);
+          if (gdt > 0 && Math.random() < 0.35) sparks(x2, 0.2, z2, 3, 2, [2, 4, 8]);
+          break;
+        }
+        case 'heal':
+          for (let i = 0; i < 4; i++) { const hx = x + (hash(i, seed) - 0.5) * (size + 0.4), hz = z + (hash(i, seed, 3) - 0.5) * 0.4, y = 0.4 + p * 0.7 + hash(i, seed, 2) * 0.35; addS.line(hx, y - 0.11, hz, hx, y + 0.11, hz, 0.07, 0.6, 5, 0.9, q); addS.line(hx - 0.1, y, hz, hx + 0.1, y, hz, 0.07, 0.6, 5, 0.9, q); }
+          break;
+        case 'storm': {
+          const R = Math.max(2, f.size || 6), fade = clamp(Math.min(age * 2, (dur - age) * 1.5), 0, 1);
+          decalS.add(x, 0.05, z, R * 2.6, R * 2.6, 0, F.glow, 0.004, 0.006, 0.02, 0.75 * fade, 6);
+          for (let i = 0; i < 46; i++) {
+            const a = hash(i, 71) * TAU + age * (0.15 + hash(i, 75) * 0.22), d = Math.sqrt(hash(i, 72)) * R, s = 1.7 + hash(i, 73) * 1.6;
+            const c = i % 3 ? [0.02, 0.02, 0.032] : [0.08, 0.09, 0.16];
+            alphaS.add(x + Math.cos(a) * d, 4.4 + hash(i, 74) * 0.8, z + Math.sin(a) * d, s, s * 0.7, hash(i, 76) * 0.6, F.smoke, c[0], c[1], c[2], 0.7 * fade, 4);
+          }
+          const step = (age * 9) | 0;
+          if (hash(step, 5) > 0.5) { const lx = x + (hash(step, 1) - 0.5) * R, lz = z + (hash(step, 2) - 0.5) * R; addS.add(lx, 4.6, lz, 4, 3, 0, F.glow, 1.6, 2, 6, fade * 0.8, 4); if (gdt > 0) light(lx, 3, lz, 0x8898ff, 20, 0.12, 9); }
+          break;
+        }
+        case 'warp': {
+          const R = Math.max(0.6, f.size || 1.5);
+          for (let i = 0; i < 3; i++) { const k = (p * 1.6 + i / 3) % 1, s = R * (1 - k * 0.6) * 2.4; addS.add(x, 0.08 + k * 1.2, z, s, s, 0, F.ring, 3.2, 1, 7, q, 2); }
+          for (let i = 0; i < 8; i++) { const a = i * TAU / 8 + p * 6, d = R * q; addS.line(x + Math.cos(a) * d, 0.1 + p * 0.4, z + Math.sin(a) * d, x + Math.cos(a) * d, 0.7 + p * 0.9, z + Math.sin(a) * d, 0.08 * q, 5, 3, 8, q); }
+          break;
+        }
+        case 'ring':
+          if (isWarning(f)) inbound(x, z, size, age, dur);
+          else { const c = hexRGB(f.color, 3), s = size * (0.3 + p * 0.9) * 2.5; addS.add(x, 0.09, z, s, s, 0, F.ring, c[0], c[1], c[2], q, 2); }
+          break;
+        case 'shield': case 'text': break;
+        case 'ability': drawAbility(f); break;
+        case 'explosion': case 'muzzle': case 'hit': case 'smoke': case 'spark': case 'debris': case 'splash': case 'corpse': case 'nuke': break;
+        default: { const c = hexRGB(f.color, 2); addS.add(x, 0.3, z, size, size, 0, F.glow, c[0], c[1], c[2], q, 0); }
+      }
+    }
+    // superweapon inbound: a warhead screaming down on the marked ground
+    function inbound(x, z, R, age, delay) {
+      const k = clamp(age / delay, 0, 1), h = (1 - k * k) * 16, mx = x - h * 0.5, mz = z - h * 0.3;
+      const pulse = R * (1.1 - ((age * (1 + k * 3)) % 1) * 0.3) * 2.5;
+      addS.add(x, 0.09, z, pulse, pulse, 0, F.ring, 5, 0.5, 0.15, 0.85, 6); addS.add(x, 0.09, z, R * 2.5, R * 2.5, 0, F.ring, 4, 1.8, 0.2, 0.6, 6);
+      for (let i = 0; i < 4; i++) { const a = i * TAU / 4; addS.line(x + Math.cos(a) * R * 0.7, 0.1, z + Math.sin(a) * R * 0.7, x + Math.cos(a) * R * 1.15, 0.1, z + Math.sin(a) * R * 1.15, 0.14, 5, 0.5, 0.15, 0.9, 5); }
+      decalS.add(x, 0.04, z, 1 + k * R, 1 + k * R, 0, F.glow, 0, 0, 0, k * 0.8, 6);
+      _v.set(x - mx, -h - 0.01, z - mz).normalize();
+      _qq.setFromUnitVectors(_pos.set(1, 0, 0), _v);
+      _base.compose(_pos.set(mx, h + 0.4, mz), _qq, _scl.set(1.5, 1.5, 1.5));
+      put('warhead', _base, WHITE);
+      for (let i = 1; i < 10; i++) addS.add(mx - _v.x * i * 0.55, h + 0.4 - _v.y * i * 0.55, mz - _v.z * i * 0.55, 1.5 - i * 0.11, 1.5 - i * 0.11, 0, F.glow, 6, i < 3 ? 4 : 1.8, i < 3 ? 1.6 : 0.2, 0.9 - i * 0.08, 4);
+      light(mx, h + 0.4, mz, 0xff7020, 30, 0.05, 9);
+    }
+
+    // ------------------------------------------------ fog of war
+    function updateFog(game, pid) {
+      const p = game.players[pid];
+      if (!p || !p.visible || !p.explored) return;
+      const key = pid + ':' + Math.floor((game.tick || 0) / 4);
+      if (key === fogKey) return;
+      fogKey = key;
+      const W = map.width, H = map.height, d = fogTex.image.data;
+      for (let i = 0; i < W * H; i++) fogBuf[i] = p.visible[i] ? 255 : p.explored[i] ? 125 : 0;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        let sum = 0;
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) sum += fogBuf[clamp(y + oy, 0, H - 1) * W + clamp(x + ox, 0, W - 1)] * (ox && oy ? 1 : ox || oy ? 2 : 4);
+        d[(y * W + x) * 4] = sum / 16;
+      }
+      fogTex.needsUpdate = true;
+    }
+
+    // ------------------------------------------------ 2D overlay
+    const S2 = (x, h, z) => ({ x: (x - camera.x) * scale() + vw / 2 + shx, y: ((z - camera.y) * SINP - h * COSP) * scale() + vh / 2 + shy });
+    const line = (x0, y0, x1, y1, w, c) => { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineWidth = w; ctx.strokeStyle = c; ctx.stroke(); };
+    const rect = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+    function groundEllipse(x, z, rad) { const p = S2(x, 0, z), k = scale(); ctx.beginPath(); ctx.ellipse(p.x, p.y, Math.max(0.1, rad * k), Math.max(0.1, rad * k * SINP), 0, 0, TAU); }
+    function groundRect(x0, z0, w, d) { const p = S2(x0, 0, z0), k = scale(); return [p.x, p.y, w * k, d * k * SINP]; }
+    function healthBar(x, y, w, ratio) {
+      const n = clamp(Math.round(w / 6), 5, 24), pw = w / n;
+      rect(x - w / 2 - 1.5, y - 1.5, w + 2, 7, 'rgba(6,5,5,0.88)');
+      const col = ratio > 0.55 ? '#6fe23a' : ratio > 0.28 ? '#ffb520' : '#ff3a22';
+      const lit = Math.max(1, Math.ceil(ratio * n));
+      for (let i = 0; i < n; i++) rect(x - w / 2 + i * pw, y, pw - 1, 4, i < lit ? col : '#2e2a26');
+    }
+    function corners(x, y, w, h, c) {
+      const k = Math.min(w, h) * 0.22;
+      ctx.beginPath();
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const cx = x + sx * w / 2, cy = y + sy * h / 2; ctx.moveTo(cx - sx * k, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy - sy * k); }
+      ctx.lineCap = 'butt'; ctx.lineWidth = 4.5; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.stroke(); ctx.lineWidth = 2; ctx.strokeStyle = c; ctx.stroke(); ctx.lineCap = 'round';
+    }
+    const relColor = (game, pid, e) => (e.owner === pid ? '#9dff6a' : isAlly(game, pid, e.owner) ? '#6fd8ff' : e.owner < 0 ? '#ffcf3a' : '#ff4a32');
+
+    function drawOverlay(game, view, shown, anchors, now, t) {
+      const d2 = canvas.width / vw;
+      ctx.setTransform(d2, 0, 0, d2, 0, 0);
+      ctx.clearRect(0, 0, vw, vh);
+      ctx.lineCap = 'round';
+      const pid = view.playerId, me = pid != null ? game.players[pid] : null;
+      const selected = view.selected || new Set();
+      const k = scale(), z = camera.zoom;
+      for (const e of shown) {
+        const a = anchors.get(e.id); if (!a) continue;
+        const d = e.def || MC.DEFS[e.type];
+        const sel = selected.has(e.id), hov = view.hoverId === e.id;
+        const isB = d.kind === 'building';
+        const mine = e.owner === pid;
+        const color_ = relColor(game, pid, e);
+        if (sel || hov) {
+          ctx.globalAlpha = sel ? 1 : 0.55;
+          if (isB) {
+            const fp = footprint(e, d), q = groundRect(fp[0] - 0.05, fp[1] - 0.05, d.size[0] + 0.1, d.size[1] + 0.1);
+            corners(q[0] + q[2] / 2, q[1] + q[3] / 2, q[2], q[3], color_);
+            if (sel && mine && e.rallyX != null && e.rallyY != null && (e.rallyX || e.rallyY)) {
+              const p0 = S2(a[0], 0, a[2]), p1 = S2(e.rallyX, 0, e.rallyY);
+              ctx.setLineDash([8, 6]); ctx.lineDashOffset = -t * 22; line(p0.x, p0.y, p1.x, p1.y, 1.6, color_); ctx.setLineDash([]);
+              groundEllipse(e.rallyX, e.rallyY, 0.24); ctx.lineWidth = 1.8; ctx.strokeStyle = color_; ctx.stroke();
+              const wv = Math.sin(t * 5) * 2;
+              line(p1.x, p1.y, p1.x, p1.y - 28 * z, 2.2, '#161310');
+              ctx.beginPath(); ctx.moveTo(p1.x, p1.y - 28 * z); ctx.lineTo(p1.x + 15 * z, p1.y - 26 * z + wv); ctx.lineTo(p1.x + 13 * z, p1.y - 18 * z - wv); ctx.lineTo(p1.x, p1.y - 19 * z); ctx.closePath(); ctx.fillStyle = colorOf(game, pid); ctx.fill();
+            }
+          } else {
+            const rad = (d.radius || 0.3) * 1.25 + 0.08;
+            groundEllipse(a[0], a[2], rad);
+            ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.stroke();
+            ctx.lineWidth = 1.7; ctx.strokeStyle = color_; ctx.setLineDash([rad * k * 0.5, rad * k * 0.3]); ctx.lineDashOffset = -t * 16; ctx.stroke(); ctx.setLineDash([]);
+          }
+          ctx.globalAlpha = 1;
+        }
+        const ratio = e.maxHp ? clamp(e.hp / e.maxHp, 0, 1) : 1;
+        const p = S2(a[0], a[1] + a[3], a[2]);
+        const top = p.y - (isB ? 4 : 9);
+        const w = isB ? d.size[0] * k * 0.8 : Math.max(20, (d.radius || 0.3) * k * 2);
+        if (sel || hov || e.champion || (ratio < 0.35 && mine)) healthBar(p.x, top, w, ratio);
+        if (e.champion) {
+          const lv = clamp(e.level || 1, 1, 5), by = top - 11;
+          rect(p.x - 25, by - 6, 50, 11, 'rgba(10,8,6,0.82)');
+          ctx.strokeStyle = '#c9a24a'; ctx.lineWidth = 1; ctx.strokeRect(p.x - 25, by - 6, 50, 11);
+          for (let i = 0; i < 5; i++) { const cx = p.x - 18 + i * 9; ctx.beginPath(); ctx.moveTo(cx, by - 4); ctx.lineTo(cx + 3.5, by - 0.5); ctx.lineTo(cx, by + 3); ctx.lineTo(cx - 3.5, by - 0.5); ctx.closePath(); ctx.fillStyle = i < lv ? '#f2c14e' : '#3a332a'; ctx.fill(); }
+          if (e.xp > 0 && lv < 5) rect(p.x - 25, by + 5, 50 * clamp(e.xp, 0, 1), 2, '#7fd4ff');
+        }
+        if (e.vet > 0) for (let i = 0; i < Math.min(2, e.vet); i++) {
+          const vx = p.x + w / 2 + 8, vy = top + 6 - i * 5;
+          for (const [lw, c] of [[3.6, '#0c0a08'], [1.8, '#ffc53a']]) { line(vx - 4, vy + 2, vx, vy - 1.5, lw, c); line(vx, vy - 1.5, vx + 4, vy + 2, lw, c); }
+        }
+        if (sel && d.harvester && mine) { rect(p.x - w / 2, top + 8, w, 3, 'rgba(8,7,6,0.85)'); if (e.cargo > 0) rect(p.x - w / 2, top + 8, w * clamp(e.cargo, 0, 1), 3, '#f0b020'); }
+        if (sel && mine && d.transport) for (let i = 0; i < Math.min(d.transport, 12); i++) rect(p.x - w / 2 + i * 5, top + 9, 4, 4, e.passengers && i < e.passengers.length ? '#e8f0d8' : 'rgba(8,7,6,0.75)');
+        if (sel && mine && d.needsPad && d.ammo) for (let i = 0; i < d.ammo; i++) rect(p.x - w / 2 + i * 6, top + 9, 4, 5, i < (e.ammo || 0) ? '#ffc53a' : 'rgba(8,7,6,0.75)');
+        if (d.garrison && e.passengers && e.passengers.length) { const c = S2(a[0], 0, a[2] + d.size[1] / 2); const ent = game.entities.get(e.passengers[0]); for (let i = 0; i < Math.min(e.passengers.length, 8); i++) rect(c.x - w * 0.35 + i * 8, c.y - 8, 5, 5, colorOf(game, ent ? ent.owner : e.owner)); }
+        if (isB && mine && me) {
+          const c = S2(a[0], 0.5, a[2]);
+          const prim = me.primary && d.produces && me.primary[d.produces] === e.id;
+          if (prim && sel) { const b = S2(a[0], 0, a[2] + d.size[1] / 2); rect(b.x - 27, b.y - 8, 54, 13, 'rgba(8,7,6,0.88)'); ctx.font = '900 9px Impact, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#ffc53a'; ctx.fillText('PRIMARY', b.x, b.y + 2); }
+          if (e.repairing) {
+            ctx.save(); ctx.translate(c.x, c.y); const s = 1 + Math.sin(t * 7) * 0.1; ctx.scale(s, s);
+            rect(-10, -10, 20, 20, 'rgba(8,7,6,0.85)'); ctx.rotate(Math.sin(t * 6) * 0.5); line(-4, 4, 3, -3, 3, '#9dff6a'); ctx.beginPath(); ctx.arc(3.5, -3.5, 3.5, 0.3, 5); ctx.lineWidth = 2.2; ctx.strokeStyle = '#9dff6a'; ctx.stroke(); ctx.restore();
+          }
+          if (me.lowPower && (d.needsPower || d.super || d.radar) && (t * 2 | 0) & 1) { rect(c.x + 2, c.y - 17, 20, 22, 'rgba(8,7,6,0.85)'); ctx.beginPath(); ctx.moveTo(c.x + 14, c.y - 14); ctx.lineTo(c.x + 7, c.y - 5); ctx.lineTo(c.x + 12, c.y - 5); ctx.lineTo(c.x + 10, c.y + 2); ctx.lineTo(c.x + 17, c.y - 8); ctx.lineTo(c.x + 12, c.y - 8); ctx.closePath(); ctx.fillStyle = '#ffc520'; ctx.fill(); }
+        }
+      }
+      // floating text
+      for (const f of game.effects || []) {
+        if (f.kind !== 'text') continue;
+        if (me && me.visible && f.y >= 0 && f.x >= 0 && !me.visible[(f.y | 0) * map.width + (f.x | 0)] && (f.dur || 0) < 3) continue;
+        const p = clamp((f.t || 0) / (f.dur || 1), 0, 1), s = S2(f.x, 0.6 + p * 0.7, f.y);
+        ctx.globalAlpha = clamp((1 - p) * 2.5, 0, 1); ctx.font = '900 14px Impact, "Arial Narrow", system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+        ctx.lineWidth = 3.5; ctx.strokeStyle = '#0c0a09'; ctx.strokeText(String(f.text || ''), s.x, s.y); ctx.fillStyle = f.color || '#ffcf3a'; ctx.fillText(String(f.text || ''), s.x, s.y);
+        ctx.globalAlpha = 1;
+      }
+      // placement grid and weapon range
+      const pl = view.placing;
+      if (pl && MC.DEFS[pl.type]) {
+        const d = MC.DEFS[pl.type];
+        for (let y = 0; y < d.size[1]; y++) for (let x = 0; x < d.size[0]; x++) {
+          const q = groundRect(pl.tx + x, pl.ty + y, 1, 1);
+          rect(q[0] + 1.5, q[1] + 1.5, q[2] - 3, q[3] - 3, pl.ok ? 'rgba(120,255,80,0.22)' : 'rgba(255,50,30,0.34)');
+          ctx.lineWidth = 1.6; ctx.strokeStyle = pl.ok ? '#b6ff8a' : '#ff7a62'; ctx.strokeRect(q[0] + 1.5, q[1] + 1.5, q[2] - 3, q[3] - 3);
+        }
+        if (d.weapon && MC.WEAPONS[d.weapon]) { groundEllipse(pl.tx + d.size[0] / 2, pl.ty + d.size[1] / 2, MC.WEAPONS[d.weapon].range); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,138,90,0.6)'; ctx.stroke(); }
+      }
+      // super targeting reticle
+      const tg = view.targeting;
+      if (tg && tg.x != null) {
+        const sd = MC.SUPERS && MC.SUPERS[tg.super];
+        const R = tg.radius || (sd && sd.radius) || 2;
+        const col = { blink: '#c08aff', storm: '#8fb0ff', shield: '#ffb02a', comet: '#ff4a32', paradrop: '#b8d86a' }[tg.super] || '#ffffff';
+        ctx.globalAlpha = 0.14 + Math.sin(now * 6) * 0.05; groundEllipse(tg.x, tg.y, R); ctx.fillStyle = col; ctx.fill(); ctx.globalAlpha = 1;
+        groundEllipse(tg.x, tg.y, R); ctx.lineWidth = 2.4; ctx.strokeStyle = col; ctx.setLineDash([16, 8]); ctx.lineDashOffset = -now * 30; ctx.stroke(); ctx.setLineDash([]);
+        for (let i = 0; i < 4; i++) {
+          const a = i * TAU / 4 + now * 0.8, p0 = S2(tg.x + Math.cos(a) * R * 0.75, 0, tg.y + Math.sin(a) * R * 0.75), p1 = S2(tg.x + Math.cos(a) * R * 1.18, 0, tg.y + Math.sin(a) * R * 1.18), p2 = S2(tg.x + Math.cos(a) * 0.2, 0, tg.y + Math.sin(a) * 0.2), p3 = S2(tg.x + Math.cos(a) * 0.5, 0, tg.y + Math.sin(a) * 0.5);
+          line(p0.x, p0.y, p1.x, p1.y, 3, col); line(p2.x, p2.y, p3.x, p3.y, 2, col);
+        }
+      }
+      // command markers
+      for (const m of view.markers || []) {
+        let age = m.t || 0;
+        if (age > 3 && view.time != null) age = view.time - m.t;
+        if (age < 0 || age > 1.2) continue;
+        const p = clamp(age / 0.8, 0, 1), s = S2(m.x, 0, m.y);
+        const col = /attackmove/i.test(m.kind) ? '#ffa020' : /attack|force|enemy/.test(m.kind) ? '#ff3a22' : /rally/.test(m.kind) ? '#ffd23a' : '#9dff6a';
+        ctx.globalAlpha = 1 - p * p;
+        ctx.beginPath(); ctx.ellipse(s.x, s.y, 22 * (1 - p * 0.6), 18 * (1 - p * 0.6), 0, 0, TAU); ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke();
+        for (let i = 0; i < 4; i++) {
+          const a = i * TAU / 4 + Math.PI / 4, d = 8 + (1 - p) * 16, cx = Math.cos(a), cy = Math.sin(a) * SINP;
+          ctx.beginPath(); ctx.moveTo(s.x + cx * d * 0.45, s.y + cy * d * 0.45); ctx.lineTo(s.x + cx * d - cy * 6, s.y + cy * d + cx * 5); ctx.lineTo(s.x + cx * d * 0.82, s.y + cy * d * 0.82); ctx.lineTo(s.x + cx * d + cy * 6, s.y + cy * d - cx * 5); ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+      const dr = view.dragRect;
+      if (dr) {
+        const x = Math.min(dr.x0, dr.x1), y = Math.min(dr.y0, dr.y1), w = Math.abs(dr.x1 - dr.x0), h = Math.abs(dr.y1 - dr.y0);
+        rect(x, y, w, h, 'rgba(150,255,100,0.08)');
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.strokeRect(x, y, w, h); ctx.lineWidth = 1.3; ctx.strokeStyle = '#9dff6a'; ctx.strokeRect(x, y, w, h);
+      }
+    }
+
+    // ------------------------------------------------ quality auto-scaling
+    function autoScale(rdt) {
+      if (rdt <= 0 || rdt > 0.2 || document.hidden) return;
+      perfT += rdt; perfN++;
+      if (perfT < 2) return;
+      const avg = perfT / perfN;
+      perfT = 0; perfN = 0;
+      if (avg > 1 / 45 && quality > 0) { quality--; goodT = 0; applyQuality(); }
+      else if (avg < 1 / 57 && quality < 2) { if (++goodT >= 15) { goodT = 0; quality++; applyQuality(); } }
+      else goodT = 0;
+    }
+
+    // ------------------------------------------------ main draw
+    r.maxOre = 1; r.maxGem = 1;
+    r.draw = (game, view) => {
+      if (!game || !game.map) return;
+      view = view || {};
+      const now = performance.now() / 1000;
+      const rdt = lastNow ? Math.min(0.25, now - lastNow) : 0.016; lastNow = now;
+      if (game.map !== map) {
+        setMap(game.map);
+        r.maxOre = 1; r.maxGem = 1;
+        if (map.ore) for (let i = 0; i < map.ore.length; i++) { if (map.gems && map.gems[i]) r.maxGem = Math.max(r.maxGem, map.ore[i]); else r.maxOre = Math.max(r.maxOre, map.ore[i]); }
+        const s = map.starts && map.starts[view.playerId || 0];
+        if (s && !camera.x && !camera.y) { camera.x = s.x; camera.y = s.y; }
+      }
+      if (game !== curGame) { curGame = game; resetBattle(); fogKey = ''; lastGameT = game.time || 0; vt = lastGameT; }
+      if (canvas.clientWidth && (Math.abs(canvas.clientWidth - vw) > 1 || Math.abs(canvas.clientHeight - vh) > 1)) r.resize();
+      autoScale(rdt);
+      clampCam();
+      frameNo++;
+      // visual clock: smooth between 30 Hz sim ticks, frozen while the game is paused
+      const t = game.time || 0;
+      if (t !== lastGameT) { const step = t - lastGameT; if (step > 0 && step < 0.5) gameRate = lerp(gameRate, clamp(step / Math.max(0.001, now - lastAdvance), 0.25, 3), 0.05); lastGameT = t; lastAdvance = now; }
+      gdt = now - lastAdvance < 0.15 ? Math.min(0.1, rdt * gameRate) : 0;
+      vt += gdt;
+      if (frameNo % 90 === 0 && terrainSum() !== staticSum) buildStatics();
+
+      const k = scale(), hw = vw / 2 / k, hh = vh / 2 / (k * SINP);
+      view_.x0 = camera.x - hw - 2; view_.x1 = camera.x + hw + 2; view_.z0 = camera.y - hh - 2; view_.z1 = camera.y + hh + 4;
+      if (shakeAmt > 0.2) { shx = (Math.random() - 0.5) * shakeAmt; shy = (Math.random() - 0.5) * shakeAmt; shakeAmt *= Math.pow(0.02, rdt); } else shakeAmt = shx = shy = 0;
+
+      const pid = view.playerId;
+      const me = pid != null ? game.players[pid] : null;
+      const W = map.width, H = map.height;
+      const vis = (x, y) => {
+        if (!me || !me.visible) return true;
+        const ix = x | 0, iy = y | 0;
+        return ix < 0 || iy < 0 || ix >= W || iy >= H || !!me.visible[iy * W + ix];
+      };
+
+      for (const list of batches.values()) for (const p of list.parts) p.b.n = 0;
+      contactS.n = 0; decalS.n = 0; alphaS.n = 0; addS.n = 0;
+      if (me) updateFog(game, pid);
+
+      trackEntities(game, pid);
+      ingest(game, vis);
+      if (gdt > 0) updateBattle(gdt);
+
+      // entities
+      const shown = [], anchors = new Map();
+      walls.clear();
+      for (const e of game.entities.values()) {
+        const d = e.def || MC.DEFS[e.type];
+        if (!d || e.dead) continue;
+        if (d.role === 'wall') { const fp = footprint(e, d); walls.set(fp[0] + ',' + fp[1], e); }
+      }
+      for (const e of game.entities.values()) {
+        const d = e.def || MC.DEFS[e.type];
+        if (!d || e.dead || e.hidden) continue;
+        if (e.x < view_.x0 - 2 || e.x > view_.x1 + 2 || e.y < view_.z0 - 2 || e.y > view_.z1 + 2) continue;
+        if (!canSee(game, pid, e)) continue;
+        if (d.kind === 'building') drawBuildingEnt(game, view, e, vt, anchors);
+        else drawUnit(game, view, e, vt, anchors);
+        shown.push(e);
+      }
+      for (const b of bodies) drawBody(b);
+      drawStatics();
+      drawOre();
+      for (const c of game.crates || []) {
+        putAt('crate', c.x, 0, c.y, 0.3, 1, WHITE);
+        if (((vt * 2.5) | 0) & 1) addS.add(c.x + 0.17, 0.42, c.y + 0.14, 0.4, 0.4, 0, F.glow, 6, 3, 0.4, 0.9, 0);
+      }
+      for (const p of game.projectiles || []) if (onScreen(p.x, p.y, 6) && vis(p.x, p.y)) drawProjectile(p, vt);
+
+      let dome = 0;
+      for (const f of game.effects || []) {
+        const sky = f.kind === 'storm' || isWarning(f);
+        if (!sky) {
+          const x2 = f.x2 != null ? f.x2 : f.x, y2 = f.y2 != null ? f.y2 : f.y;
+          if (!onScreen(f.x, f.y, 8) && !onScreen(x2, y2, 8)) continue;
+          if (!vis(f.x, f.y) && !vis(x2, y2)) continue;
+        }
+        if (f.kind === 'shield' && dome < domes.length) {
+          const m = domes[dome++], q = 1 - clamp((f.t || 0) / (f.dur || 1.5), 0, 1), R = Math.max(0.8, f.size || 1.5) * Math.min(1, 0.4 + (f.t || 0) * 3);
+          m.visible = true; m.position.set(f.x, 0, f.y); m.scale.set(R, R, R); m.material.uniforms.uA.value = Math.min(1, q * 2.5) * 0.8;
+        }
+        drawEffect(f);
+      }
+      for (let i = dome; i < domes.length; i++) domes[i].visible = false;
+      pushParticles();
+
+      // placement ghost
+      const pl = view.placing;
+      if (pl && MC.DEFS[pl.type]) {
+        const d = MC.DEFS[pl.type], team = color(colorOf(game, pid));
+        const cx = pl.tx + d.size[0] / 2, cz = pl.ty + d.size[1] / 2;
+        const o = { alpha: 0.6, glow: pl.ok ? 3 : 4, turret: -1.2 };
+        if (d.role === 'wall') putAt('wallpost:' + (d.faction === 'ember' ? 'e' : 'm'), cx, 0, cz, 0, 1, team, o);
+        else putAt(pl.type, cx, 0, cz, 0, 1, team, o);
+      }
+
+      for (const list of batches.values()) for (const p of list.parts) p.b.flush();
+      contactS.flush(); decalS.flush(); alphaS.flush(); addS.flush();
+
+      // camera and sun follow the view; shadow box snapped to texels to stop shimmer
+      U.uTime.value = vt;
+      cam.left = -vw / 2 / k; cam.right = vw / 2 / k; cam.top = vh / 2 / k; cam.bottom = -vh / 2 / k;
+      cam.updateProjectionMatrix();
+      const camX = camera.x - shx / k, camZ = camera.y - shy / (k * SINP);
+      cam.position.set(camX, SINP * 80, camZ + COSP * 80); cam.lookAt(camX, 0, camZ);
+      const ext = Math.ceil(Math.max(hw, hh) * 1.15 + 3), texel = ext * 2 / sun.shadow.mapSize.x;
+      const sx = Math.round(camera.x / texel / 4) * texel * 4, sz = Math.round(camera.y / texel / 4) * texel * 4;
+      sun.target.position.set(sx, 0, sz); sun.position.copy(SUN).multiplyScalar(60).add(sun.target.position);
+      const sc = sun.shadow.camera;
+      if (sc.right !== ext) { sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 20; sc.far = 110; sc.updateProjectionMatrix(); }
+      sun.target.updateMatrixWorld();
+
+      gl.setRenderTarget(post.target);
+      gl.clear();
+      gl.render(scene, cam);
+      post.render(vt, Math.min(0.85, flashAmt * flashAmt), quality > 0 ? 4 : 2);
+
+      drawOverlay(game, view, shown, anchors, now, vt);
+    };
+
+    // ------------------------------------------------ minimap
+    const miniFit = (c2) => {
+      const k = Math.min(c2.width / map.width, c2.height / map.height);
+      return { k, ox: (c2.width - map.width * k) / 2, oy: (c2.height - map.height * k) / 2 };
+    };
+    let miniFog = null;
+    r.drawMinimap = (c2, game, view) => {
+      if (!c2 || !game || !game.map || game.map !== map) return;
+      const g = c2.getContext('2d'), W = map.width, H = map.height, K = TER();
+      view = view || {};
+      const pid = view.playerId, me = pid != null ? game.players[pid] : null;
+      const now = performance.now() / 1000;
+      if (!mini || now - miniT > 1) {
+        if (!mini) { mini = mkCanvas(W, H); miniFog = mkCanvas(W, H); }
+        miniT = now;
+        const mg = mini.getContext('2d'), img = mg.createImageData(W, H), d = img.data;
+        const pal = [];
+        pal[K.GRASS] = rgb(theme.grass); pal[K.SAND] = rgb(theme.sand); pal[K.WATER] = rgb(theme.water); pal[K.ROCK] = rgb(theme.rock).map((v) => v * 0.6);
+        pal[K.ROAD] = rgb(theme.road); pal[K.BRIDGE] = [119, 114, 106]; pal[K.TREE] = [34, 52, 31];
+        for (let i = 0; i < W * H; i++) {
+          let c = pal[map.terrain[i]] || pal[K.GRASS];
+          if (map.ore && map.ore[i] > 0) c = map.gems && map.gems[i] ? [216, 60, 192] : [217, 152, 28];
+          d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = 255;
+        }
+        mg.putImageData(img, 0, 0);
+      }
+      const f = miniFit(c2);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.fillStyle = '#0b0a09'; g.fillRect(0, 0, c2.width, c2.height);
+      g.imageSmoothingEnabled = true;
+      g.setTransform(f.k, 0, 0, f.k, f.ox, f.oy);
+      g.drawImage(mini, 0, 0);
+      if (me && me.visible && me.explored) {
+        const mg = miniFog.getContext('2d'), img = mg.createImageData(W, H), d = img.data;
+        for (let i = 0; i < W * H; i++) d[i * 4 + 3] = me.visible[i] ? 0 : me.explored[i] ? 120 : 255;
+        mg.putImageData(img, 0, 0);
+        g.drawImage(miniFog, 0, 0);
+      }
+      for (const e of game.entities.values()) {
+        const d = e.def || MC.DEFS[e.type];
+        if (!d || e.dead || e.hidden || !canSee(game, pid, e)) continue;
+        const col = e.owner < 0 ? '#d8d0b8' : colorOf(game, e.owner);
+        if (d.kind === 'building') {
+          const fp = footprint(e, d);
+          g.fillStyle = '#050403'; g.fillRect(fp[0] - 0.4, fp[1] - 0.4, d.size[0] + 0.8, d.size[1] + 0.8);
+          g.fillStyle = col; g.fillRect(fp[0], fp[1], d.size[0], d.size[1]);
+        } else { const u = Math.max(1.6, 2.6 / f.k); g.fillStyle = col; g.fillRect(e.x - u / 2, e.y - u / 2, u, u); }
+      }
+      const a = r.screenToWorld(0, 0), b = r.screenToWorld(vw, vh);
+      g.lineWidth = 1.5 / f.k; g.strokeStyle = '#e8f0d8';
+      g.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+    };
+    r.minimapToWorld = (c2, px, py, game) => {
+      const m = (game && game.map) || map;
+      if (!m) return { x: 0, y: 0 };
+      const k = Math.min(c2.width / m.width, c2.height / m.height), ox = (c2.width - m.width * k) / 2, oy = (c2.height - m.height * k) / 2;
+      const sx = px * (c2.clientWidth ? c2.width / c2.clientWidth : 1), sy = py * (c2.clientHeight ? c2.height / c2.clientHeight : 1);
+      return { x: clamp((sx - ox) / k, 0, m.width), y: clamp((sy - oy) / k, 0, m.height) };
+    };
+
+    r.resize();
+    r.gl = gl;
+    return r;
+  }
+
+  MC.Renderer2D = R2D;
+  MC.Renderer = {
+    create(canvas) {
+      let glCanvas = null;
+      try {
+        glCanvas = document.createElement('canvas');
+        glCanvas.id = 'game3d';
+        glCanvas.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none';
+        canvas.parentNode.insertBefore(glCanvas, canvas);
+        const r = create3d(canvas, glCanvas);
+        MC.Art = art3d;
+        return r;
+      } catch (e) {
+        console.warn('3D renderer unavailable, using 2D', e);
+        if (glCanvas && glCanvas.parentNode) glCanvas.parentNode.removeChild(glCanvas);
+        return R2D.create(canvas);
+      }
+    },
+  };
+  MC.render3dModel = model;
+})();
