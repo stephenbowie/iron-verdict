@@ -4,6 +4,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   const MAX_VOICES = 28;
   let ctx = null, master = null, musicBus = null, sfxBus = null, noiseBuf = null;
   let verb = null, crunch = null, grit = null;
+  let duck = null, bed = null, motor = null;
   let musicVol = 0.45, sfxVol = 0.7, muted = false;
   let voices = 0;
   const lastPlayed = {}, lastSaid = {};
@@ -22,6 +23,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -16;
       comp.ratio.value = 8;
+      comp.knee.value = 14;
       comp.attack.value = 0.006;
       comp.release.value = 0.22;
       comp.connect(ctx.destination);
@@ -30,7 +32,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
       master.connect(comp);
       musicBus = ctx.createGain();
       musicBus.gain.value = musicVol * 0.5;
-      musicBus.connect(master);
+      // music passes through a second gain so the announcer can lower it
+      duck = ctx.createGain();
+      musicBus.connect(duck);
+      duck.connect(master);
       sfxBus = ctx.createGain();
       sfxBus.gain.value = sfxVol;
       sfxBus.connect(master);
@@ -193,6 +198,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
   // ---------- sound effects: [minimum gap ms, duration s, builder(out, pitchJitter)] ----------
   const SFX = {
+    hover: [45, 0.06, (o) => tone(o, { f: 1900, f2: 2500, dur: 0.035, vol: 0.035 })],
     click: [30, 0.08, (o) => { noise(o, { f: 4200, ft: 'bandpass', q: 3, dur: 0.035, vol: 0.3 }); tone(o, { f: 240, f2: 120, dur: 0.05, vol: 0.18, type: 'square', lp: 1200 }); }],
     select: [60, 0.18, (o, j) => { noise(o, { f: 2800, ft: 'bandpass', q: 1, dur: 0.05, vol: 0.14 }); tone(o, { f: 440 * j, dur: 0.07, vol: 0.14, delay: 0.04, type: 'square', lp: 1600 }); }],
     move: [80, 0.2, (o, j) => { noise(o, { f: 2000 * j, ft: 'bandpass', q: 1, dur: 0.07, vol: 0.18 }); tone(o, { f: 330 * j, dur: 0.06, vol: 0.14, delay: 0.06, type: 'square', lp: 1400 }); tone(o, { f: 220 * j, dur: 0.08, vol: 0.14, delay: 0.12, type: 'square', lp: 1400 }); }],
@@ -336,17 +342,27 @@ var MC = globalThis.MC || (globalThis.MC = {});
     if (world && voices >= MAX_VOICES) return;
     if (name.indexOf('boom') === 0 && name !== 'boom_huge' && voices >= MAX_VOICES + 8) return;
     lastPlayed[key] = t;
+    // a busy battle turns each new report down a little instead of piling up
+    if (world) vol *= (0.88 + Math.random() * 0.24) / (1 + voices / 26);
     const out = ctx.createGain();
     out.gain.value = vol;
     let tail = out;
+    // far away sounds lose their top end
+    const near = opts.near != null ? opts.near : 1;
+    let air = null;
+    if (near < 0.85) {
+      air = ctx.createBiquadFilter();
+      air.type = 'lowpass';
+      air.frequency.value = 700 + 9000 * near * near;
+    }
     if (ctx.createStereoPanner) {
       tail = ctx.createStereoPanner();
       tail.pan.value = clamp(pan, -0.8, 0.8);
       out.connect(tail);
     }
-    tail.connect(sfxBus);
+    if (air) { tail.connect(air); air.connect(sfxBus); } else tail.connect(sfxBus);
     voices++;
-    setTimeout(() => { voices--; out.disconnect(); if (tail !== out) tail.disconnect(); }, (def[1] + 0.2) * 1000);
+    setTimeout(() => { voices--; out.disconnect(); if (tail !== out) tail.disconnect(); if (air) air.disconnect(); }, (def[1] + 0.2) * 1000);
     def[2](out, 0.93 + Math.random() * 0.14);
   }
 
@@ -399,6 +415,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     nationId = n ? p.nation : null;
     if (next !== side) {
       side = next;
+      if (timer) fadeMusic(0.35, 2);
       trackIdx = 0;
       step = 0;
       song = null;
@@ -434,7 +451,95 @@ var MC = globalThis.MC || (globalThis.MC = {});
     u.pitch = v.pitch;
     u.rate = v.rate;
     u.volume = clamp(sfxVol, 0, 1);
+    u.onstart = () => duckMusic(0.4);
+    u.onend = u.onerror = () => duckMusic(1);
     synth.speak(u);
+  }
+
+  let duckTimer = null;
+  function duckMusic(level) {
+    if (!duck) return;
+    duck.gain.setTargetAtTime(level, ctx.currentTime, level < 1 ? 0.08 : 0.4);
+    clearTimeout(duckTimer);
+    // some browsers drop the end event; never leave the music held down
+    if (level < 1) duckTimer = setTimeout(() => duckMusic(1), 7000);
+  }
+
+  // ---------- battlefield air: low wind, with a far-off gun now and then ----------
+  function ambience(on) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    if (!on) {
+      if (!bed) return;
+      const b = bed;
+      bed = null;
+      clearTimeout(b.timer);
+      b.gain.gain.setTargetAtTime(0.0001, t, 0.3);
+      b.src.stop(t + 2);
+      b.lfo.stop(t + 2);
+      setTimeout(() => b.gain.disconnect(), 2500);
+      return;
+    }
+    if (bed) return;
+    const src = ctx.createBufferSource(), lp = ctx.createBiquadFilter(), gain = ctx.createGain();
+    const lfo = ctx.createOscillator(), depth = ctx.createGain();
+    src.buffer = noiseBuf;
+    src.loop = true;
+    lp.type = 'lowpass';
+    lp.frequency.value = 340;
+    lp.Q.value = 0.9;
+    lfo.frequency.value = 0.07;
+    depth.gain.value = 170;
+    lfo.connect(depth);
+    depth.connect(lp.frequency);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(0.055, t + 3);
+    src.connect(lp);
+    lp.connect(gain);
+    gain.connect(sfxBus);
+    src.start();
+    lfo.start();
+    const b = bed = { src, lfo, gain, timer: 0 };
+    const rumble = () => {
+      b.timer = setTimeout(rumble, 5000 + Math.random() * 9000);
+      if (muted || ctx.state !== 'running') return;
+      const n = 1 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < n; i++) noise(gain, { f: 190, f2: 45, dur: 0.9 + Math.random() * 0.8, vol: 2.2 - i * 0.5, attack: 0.06, delay: i * (0.22 + Math.random() * 0.2) });
+    };
+    b.timer = setTimeout(rumble, 6000);
+  }
+
+  // ---------- engines: one looped voice each for ground and air, faded by how much is moving ----------
+  function engine(type, freq, cutoff, wobble) {
+    const osc = ctx.createOscillator(), lfo = ctx.createOscillator(), depth = ctx.createGain();
+    const lp = ctx.createBiquadFilter(), gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    lfo.frequency.value = wobble;
+    depth.gain.value = freq * 0.12;
+    lfo.connect(depth);
+    depth.connect(osc.frequency);
+    lp.type = 'lowpass';
+    lp.frequency.value = cutoff;
+    gain.gain.value = 0;
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(sfxBus);
+    osc.start();
+    lfo.start();
+    return gain.gain;
+  }
+  // ground and air: how many machines are moving in earshot
+  function engines(ground, air) {
+    if (!ctx) return;
+    if (!motor) {
+      if (!ground && !air) return;
+      motor = { ground: engine('sawtooth', 46, 190, 11), air: engine('triangle', 92, 420, 23) };
+    }
+    const t = ctx.currentTime;
+    const level = (n, max) => (n ? max * Math.min(1, 0.35 + n * 0.13) : 0);
+    motor.ground.setTargetAtTime(level(ground, 0.11), t, ground ? 0.25 : 0.4);
+    motor.air.setTargetAtTime(level(air, 0.075), t, air ? 0.3 : 0.5);
   }
 
   // ---------- game events ----------
@@ -443,7 +548,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const zoom = camera.zoom || 1;
     const reach = 26 / clamp(zoom > 8 ? zoom / 40 : zoom, 0.5, 2); // zoom may be a factor or px per tile
     const d = Math.hypot(e.x - camera.x, e.y - camera.y);
-    return { vol: clamp(1 - (d - reach * 0.35) / reach, 0, 1), pan: clamp((e.x - camera.x) / (reach * 0.7), -0.8, 0.8) };
+    const vol = clamp(1 - (d - reach * 0.35) / reach, 0, 1);
+    return { vol, near: vol, pan: clamp((e.x - camera.x) / (reach * 0.7), -0.8, 0.8) };
   }
   function inSight(game, pid, e) {
     if (!MC.isVisible || !game || e.x == null || (game.options && game.options.shroud === false)) return true;
@@ -455,6 +561,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     if (!e) return;
     cam = camera || cam;
     identify(game, playerId);
+    if (e.type === 'matchStart') ambience(true);
     const mine = e.player === playerId || (e.player && e.player.id === playerId);
     switch (e.type) {
       case 'shot': {
@@ -726,11 +833,20 @@ var MC = globalThis.MC || (globalThis.MC = {});
     }
   }
 
+  // Fade the music out and back up; either part may be zero seconds.
+  function fadeMusic(down, up) {
+    const g = musicBus.gain, t = ctx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(down ? g.value : 0, t);
+    if (down) g.linearRampToValueAtTime(0, t + down);
+    g.linearRampToValueAtTime(musicVol * 0.5, t + down + up);
+    if (down) nextTime = Math.max(nextTime, t + down);
+  }
+
   function startMusic() {
     if (timer || !ctx) return;
     nextTime = ctx.currentTime + 0.1;
-    musicBus.gain.cancelScheduledValues(ctx.currentTime);
-    musicBus.gain.value = musicVol * 0.5;
+    fadeMusic(0, 1.6);
     timer = setInterval(schedule, 80);
   }
 
@@ -751,17 +867,18 @@ var MC = globalThis.MC || (globalThis.MC = {});
     if (m != null) musicVol = clamp(m, 0, 1);
     if (s != null) sfxVol = clamp(s, 0, 1);
     if (ctx) {
-      musicBus.gain.value = musicVol * 0.5;
-      sfxBus.gain.value = sfxVol;
+      musicBus.gain.cancelScheduledValues(ctx.currentTime);
+      musicBus.gain.setTargetAtTime(musicVol * 0.5, ctx.currentTime, 0.05);
+      sfxBus.gain.setTargetAtTime(sfxVol, ctx.currentTime, 0.05);
     }
   }
 
   MC.Audio = {
-    init, sfx, handle, say, music, setVolume,
+    init, sfx, handle, say, music, setVolume, ambience, engines,
     get muted() { return muted; },
     set muted(v) {
       muted = !!v;
-      if (master) master.gain.value = muted ? 0 : 1;
+      if (master) master.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.03);
       if (muted && globalThis.speechSynthesis) speechSynthesis.cancel();
     },
     tracks: TRACKS.map((t) => t.name),

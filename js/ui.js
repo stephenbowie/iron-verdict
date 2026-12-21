@@ -51,6 +51,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
     try { A[fn](...args); } catch (e) { console.warn('audio', fn, e); }
   }
   function sfx(name, o) { audio('sfx', name, o); }
+  // a soft tick as the pointer reaches any button
+  let hovered = null;
+  document.addEventListener('pointerover', (ev) => {
+    const b = ev.pointerType === 'mouse' && ev.target.closest ? ev.target.closest('button') : null;
+    if (b && b !== hovered && !b.disabled) sfx('hover');
+    hovered = b;
+  });
   function icon(canvas, type, size, color, nation) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = canvas.height = Math.round(size * dpr);
@@ -526,6 +533,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
     let tab = 'building';
     let mouse = { x: 0, y: 0, cx: -1, cy: -1, over: false, inside: false };
     let drag = null;          // left button
+    const scroll = { x: 0, y: 0 };
+    let engineTimer = 0;
+    let glide = null, glideReady = false; // where the camera is sliding to
+    let zoomGoal = null;      // wheel zoom still being eased towards
     let pan = null;           // middle button
     const keys = new Set();
     const groups = {};
@@ -539,6 +550,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
     /* ----- DOM ----- */
     const hud = el('div', 'hud', host);
     const side = el('aside', 'sidebar', hud);
+    // on a phone the panel is a drawer: closed by default, opened with the Build button
+    const closeDrawer = () => hud.classList.remove('drawer-open');
+    btn('drawer-btn', hud, 'Build', () => hud.classList.toggle('drawer-open'));
     const myNation = MC.NATIONS[me.nation];
     hud.dataset.faction = myNation ? myNation.faction : me.faction;   // css/armies.css skins the HUD by army
     hud.dataset.nation = me.nation || '';
@@ -655,7 +669,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
       recent.set(key, now + (cool || 2500));
       const t = el('div', 'toast ' + (kind || ''), toasts, text);
       while (toasts.children.length > 5) toasts.firstChild.remove();
-      setTimeout(() => t.classList.add('out'), 4200);
+      setTimeout(() => {
+        // fold the row away so the ones below slide up instead of jumping
+        t.style.height = t.offsetHeight + 'px';
+        void t.offsetHeight;
+        t.classList.add('out');
+      }, 4200);
       setTimeout(() => t.remove(), 4800);
     }
     const nameOf = (what) => (MC.DEFS[what] && MC.DEFS[what].name) || (MC.SUPERS[what] && MC.SUPERS[what].name) || what || '';
@@ -708,9 +727,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
     function startPlacing(type) {
       setMode(null); view.targeting = null;
       view.placing = { type, tx: 0, ty: 0, ok: false };
+      closeDrawer();
       sfx('select');
     }
     function startSuper(id) {
+      closeDrawer();
       const s = me.supers[id];
       if (!s) return;
       if (!s.ready) { sfx('deny'); toast(MC.SUPERS[id].name + ' is still charging'); return; }
@@ -735,7 +756,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const e = champEnt();
       if (!e || e.hidden) return;
       select([e]);
-      renderer.centerOn(e.x, e.y);
+      glideTo(e.x, e.y);
     }
     function refreshChampion() {
       const c = me.champion;
@@ -994,10 +1015,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
       cam.x += before.x - after.x;
       cam.y += before.y - after.y;
     }
+    on(canvas, 'touchstart', closeDrawer, { passive: true });
     on(canvas, 'wheel', (ev) => {
       ev.preventDefault();
       const p = local(ev);
-      zoomAt(p.x, p.y, Math.exp(-clamp(ev.deltaY, -200, 200) * 0.0016));
+      const from = zoomGoal ? zoomGoal.z : renderer.camera.zoom;
+      zoomGoal = { x: p.x, y: p.y, z: clamp(from * Math.exp(-clamp(ev.deltaY, -200, 200) * 0.0016), 0.45, 2.4) };
     }, { passive: false });
 
     /* ----- touch: tap selects/orders, drag pans, pinch zooms, long press deselects ----- */
@@ -1057,7 +1080,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
           const s = renderer.worldToScreen(w.x, w.y);
           leftClick(s.x, s.y, ev);
         } else if (mode === 'amove') { attackMove(w.x, w.y, ev.shiftKey); setMode(null); }
-        else { miniDrag = true; renderer.centerOn(w.x, w.y); }
+        else { miniDrag = true; glide = null; renderer.centerOn(w.x, w.y); }
       }
       mapTimer = 1;
     });
@@ -1065,6 +1088,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
     on(window, 'pointerup', () => { miniDrag = false; });
 
     /* ----- keyboard ----- */
+    function glideTo(x, y, now) {
+      if (now) { glide = null; renderer.centerOn(x, y); } else glide = { x, y, t: 0 };
+    }
     function jumpHome() {
       const blds = [...game.entities.values()].filter((e) => mine(e) && e.kind === 'building');
       let list = blds.filter((e) => e.def.role === 'hq');
@@ -1072,7 +1098,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
       if (!list.length) list = [...game.entities.values()].filter(mine);
       if (!list.length) return;
       const e = list[baseIndex++ % list.length];
-      renderer.centerOn(e.x, e.y);
+      glideTo(e.x, e.y, !glideReady);
+      glideReady = true;
     }
     function groupKey(n, ev) {
       if (ev.ctrlKey || ev.metaKey) {
@@ -1085,7 +1112,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const now = performance.now();
       select(list, ev.shiftKey);
       if (lastGroup.n === n && now - lastGroup.t < 400) {
-        renderer.centerOn(list.reduce((s, e) => s + e.x, 0) / list.length, list.reduce((s, e) => s + e.y, 0) / list.length);
+        glideTo(list.reduce((s, e) => s + e.x, 0) / list.length, list.reduce((s, e) => s + e.y, 0) / list.length);
       }
       lastGroup = { n, t: now };
     }
@@ -1117,7 +1144,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const digit = /^(Digit|Numpad)([1-9])$/.exec(code);
       if (digit) { ev.preventDefault(); groupKey(Number(digit[2]), ev); return; }
       if (code.startsWith('Arrow')) { ev.preventDefault(); keys.add(code); return; }
-      if (code === 'Space') { ev.preventDefault(); if (lastAlert) renderer.centerOn(lastAlert.x, lastAlert.y); else jumpHome(); return; }
+      if (code === 'Space') { ev.preventDefault(); if (lastAlert) glideTo(lastAlert.x, lastAlert.y); else jumpHome(); return; }
       if (code === 'Tab') {
         ev.preventDefault();
         const open = CATS.filter((c) => !tabBtns[c].classList.contains('locked'));
@@ -1157,7 +1184,26 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (mouse.cx <= m) dx -= 1; else if (mouse.cx >= window.innerWidth - m - 1) dx += 1;
         if (mouse.cy <= m) dy -= 1; else if (mouse.cy >= window.innerHeight - m - 1) dy += 1;
       }
-      if (dx || dy) renderer.pan(clamp(dx, -1, 1) * 900 * dt, clamp(dy, -1, 1) * 900 * dt);
+      // ease in and out instead of starting and stopping dead
+      const k = 1 - Math.exp(-dt * 14);
+      scroll.x += (clamp(dx, -1, 1) * 900 - scroll.x) * k;
+      scroll.y += (clamp(dy, -1, 1) * 900 - scroll.y) * k;
+      if (Math.abs(scroll.x) > 2 || Math.abs(scroll.y) > 2) renderer.pan(scroll.x * dt, scroll.y * dt);
+      // any steering by hand ends a glide; so does time, in case the map edge holds the camera back
+      if (glide && (dx || dy || pan || zoomGoal)) glide = null;
+      if (glide) {
+        const cam = renderer.camera, q = 1 - Math.exp(-dt * 11);
+        glide.t += dt;
+        renderer.centerOn(cam.x + (glide.x - cam.x) * q, cam.y + (glide.y - cam.y) * q);
+        if (glide.t > 0.6 || Math.hypot(glide.x - cam.x, glide.y - cam.y) < 0.05) glide = null;
+      }
+      if (zoomGoal) {
+        const cam = renderer.camera;
+        let next = cam.zoom * Math.pow(zoomGoal.z / cam.zoom, 1 - Math.exp(-dt * 16));
+        if (Math.abs(next - zoomGoal.z) < 0.004) next = zoomGoal.z;
+        zoomAt(zoomGoal.x, zoomGoal.y, next / cam.zoom);
+        if (next === zoomGoal.z) zoomGoal = null;
+      }
     }
 
     /* ----- sidebar ----- */
@@ -1558,6 +1604,21 @@ var MC = globalThis.MC || (globalThis.MC = {});
         setClass(mapBox, 'off', !me.radar);
         setText(timeText, clock(game.time));
       }
+      engineTimer += dt;
+      if (engineTimer >= 0.15) {
+        engineTimer = 0;
+        let ground = 0, air = 0;
+        if (!ui.paused && !game.over) {
+          const cam = renderer.camera;
+          for (const e of game.entities.values()) {
+            if (!e.moving || e.kind !== 'unit' || e.hidden || e.def.cat === 'infantry') continue;
+            if (Math.abs(e.x - cam.x) > 16 || Math.abs(e.y - cam.y) > 12) continue;
+            if (!mine(e) && MC.isVisible && !MC.isVisible(game, playerId, e.x, e.y)) continue;
+            if (e.def.cat === 'air') air++; else ground++;
+          }
+        }
+        audio('engines', ground, air);
+      }
       mapTimer += dt;
       if (mapTimer >= 0.1 && me.radar) {
         mapTimer = 0;
@@ -1574,6 +1635,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     function destroy() {
       if (destroyed) return;
       destroyed = true;
+      audio('ambience', false);
+      audio('engines', 0, 0);
       for (const [t, type, fn, opts] of listeners) t.removeEventListener(type, fn, opts);
       canvas.style.cursor = 'default';
       view.dragRect = view.placing = view.targeting = null;

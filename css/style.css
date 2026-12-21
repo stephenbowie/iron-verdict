@@ -312,7 +312,8 @@ option { background: var(--steel); }
 .toast.good { --tone: var(--green); }
 .toast.bad { --tone: #ff5438; background: linear-gradient(180deg, rgba(72, 18, 11, .96), rgba(38, 9, 6, .96)); border-color: rgba(255, 84, 56, .35); }
 .toast.warn { --tone: var(--amber); }
-.toast.out { opacity: 0; transform: translateX(30px); }
+.toast.out { opacity: 0; transform: translateX(30px); height: 0 !important; min-height: 0; padding-block: 0; margin-top: -6px; border-width: 0; overflow: hidden; }
+.toast { transition: opacity .4s, transform .5s var(--ease), height .4s .12s var(--ease), padding .4s .12s var(--ease), margin .4s .12s var(--ease); }
 .mode-hint { position: absolute; bottom: 16px; left: calc(50% - var(--side) / 2); transform: translateX(-50%); background: var(--panel); border: 1px solid var(--amber); border-radius: 3px; color: var(--amber); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; padding: 9px 20px; white-space: nowrap; box-shadow: var(--shadow), 0 0 18px var(--amber-glow); }
 .mode-hint:empty { display: none; }
 
@@ -463,3 +464,29 @@ option { background: var(--steel); }
 .online-tabs .on { border-color: var(--amber); color: var(--amber); }
 .online-list { display: flex; flex-direction: column; gap: 6px; max-height: 38vh; overflow: auto; }
 .online-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 9px; border: 1px solid var(--line); font-size: 13px; }
+
+/* ---------- phones and small landscape screens: the panel becomes a slide-out drawer ---------- */
+.drawer-btn { display: none; }
+@media (max-width: 900px), (max-height: 520px) {
+  :root { --side: 0px; }
+  .sidebar {
+    top: 0; bottom: 0; width: min(250px, 64vw); overflow-y: auto; overscroll-behavior: contain;
+    transform: translateX(105%); animation: none; transition: transform .28s var(--ease);
+    padding-top: max(9px, env(safe-area-inset-top)); padding-right: max(6px, env(safe-area-inset-right));
+  }
+  .drawer-open .sidebar { transform: none; }
+  .drawer-btn {
+    display: block; position: absolute; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right)); z-index: 6; pointer-events: auto;
+    padding: 9px 16px; min-height: 40px; background: var(--panel); border: 1px solid var(--amber); border-radius: 3px; color: var(--amber);
+    font: 700 12px var(--text); letter-spacing: .16em; text-transform: uppercase; box-shadow: var(--shadow), 0 0 14px var(--amber-glow);
+    transition: right .28s var(--ease);
+  }
+  .drawer-open .drawer-btn { right: calc(min(250px, 64vw) + 8px); }
+  .toasts { right: 10px; top: 56px; max-width: min(240px, 60vw); }
+  .clock { top: 8px; left: 50%; }
+  .enemy-supers { left: 50%; }
+  .mode-hint { left: 50%; bottom: 10px; white-space: normal; text-align: center; max-width: 80vw; }
+  .selection { left: 8px; bottom: 8px; max-width: calc(100% - 16px); }
+  .champion { right: 8px; top: 100px; bottom: auto; width: 220px; }
+  .item, .tab, .tool, .round { min-height: 40px; }
+}

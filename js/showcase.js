@@ -100,7 +100,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
   function draw() {
     aim();
-    renderer.draw(game, view);
+    MC.Smooth.apply(game, acc / MC.DT);
+    try { renderer.draw(game, view); } finally { MC.Smooth.restore(); }
   }
   function frame(now) {
     if (!host) return;
@@ -114,7 +115,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const from = performance.now();
     clockT += dt;
     acc += dt * 0.8;
-    for (let n = 0; acc >= MC.DT && n < 3; n++) { advance(); acc -= MC.DT; }
+    for (let n = 0; acc >= MC.DT && n < 3; n++) { MC.Smooth.snap(game); advance(); acc -= MC.DT; }
     if (acc > MC.DT) acc = 0;
     draw();
     // A slow machine gets lower resolution, and failing that a still picture.

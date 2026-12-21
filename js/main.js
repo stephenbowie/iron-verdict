@@ -45,7 +45,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
   function pump(max) {
     const { game, ais, ui } = session;
     let n = 0;
-    while (n < max && !ui.paused && !game.over && MC.Net.step(game, ais)) n++;
+    while (n < max && !ui.paused && !game.over) {
+      MC.Smooth.snap(game);
+      if (!MC.Net.step(game, ais)) break;
+      n++;
+    }
     return n;
   }
   MC.pumpMatch = () => { if (session && session.net) pump(30); };
@@ -82,6 +86,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         } else {
           let n = 0;
           while (session.acc >= MC.DT && n++ < 8) {
+            MC.Smooth.snap(game);
             MC.step(game);
             for (const ai of ais) ai.update(MC.DT);
             session.acc -= MC.DT;
@@ -90,7 +95,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
         }
       }
       ui.update(dt);
-      renderer.draw(game, ui.view);
+      // draw between the last two steps so motion is fluid at any frame rate
+      MC.Smooth.apply(game, session.acc / MC.DT);
+      try { renderer.draw(game, ui.view); } finally { MC.Smooth.restore(); }
     }
     requestAnimationFrame(frame);
   }

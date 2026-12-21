@@ -1436,10 +1436,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
   }
   // stamp the nation's paint index on every paintable vertex (read by the shader)
   function paint(parts, d, n) {
-    const big = d && d.kind === 'building', idx = (NATION_LOOK[n].idx + (big ? 8 : 0)) * 16, ground = big ? 0.1 : -9;
+    const big = d && d.kind === 'building', idx = (NATION_LOOK[n].idx + (big ? 8 : 0)) * 16;
     for (const p of parts) {
       const G = p.G, K = G.kind;
-      for (let i = 0; i < K.length; i++) if ((K[i] === 0 || K[i] === 1 || K[i] === 3 || K[i] === 9 || K[i] === 10) && G.pos[i * 3 + 1] + p.pivot[1] > ground) K[i] += idx;
+      for (let i = 0; i < K.length; i++) if ((K[i] === 0 || K[i] === 1 || K[i] === 3 || K[i] === 9 || K[i] === 10)) K[i] += idx;
     }
   }
   // model key for a def or wall piece as owned by a nation
@@ -1545,7 +1545,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   const dataTex = (data, w, h) => { const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
   const whiteTex = () => dataTex(new Uint8Array([255, 255, 255, 255]), 1, 1);
   const worldUniforms = () => ({ uTime: { value: 0 }, uFog: { value: whiteTex() }, uMap: { value: new THREE.Vector2(1, 1) }, uNoise: { value: noiseTexture() } });
-  const FOG_GLSL = 'uniform sampler2D uFog; uniform vec2 uMap; vec3 applyFog(vec3 c, vec2 p){ float f = texture2D(uFog, p / uMap).r; float g = dot(c, vec3(0.3,0.55,0.15)); c = mix(vec3(g) * vec3(0.75,0.85,1.0), c, smoothstep(0.35, 0.95, f)); return c * mix(0.02, 1.0, f); }\n';
+  const FOG_GLSL = 'uniform sampler2D uFog; uniform vec2 uMap; vec3 applyFog(vec3 c, vec2 p){ float f = texture2D(uFog, p / uMap).r; float g = dot(c, vec3(0.3,0.55,0.15)); c = mix(vec3(g) * vec3(0.75,0.85,1.0), c, smoothstep(0.35, 0.95, f)); vec2 e = min(p, uMap - p); return c * mix(0.02, 1.0, f) * (uMap.x > 2.0 ? smoothstep(-0.1, 3.0, min(e.x, e.y)) : 1.0); }\n';
 
   // shared material of every unit, building and prop: weathered paint, steel, concrete, cloth, rock
   function batchMaterial(u) {
@@ -1655,15 +1655,16 @@ var MC = globalThis.MC || (globalThis.MC = {});
           alb *= 0.6 + 0.8 * texture2D(uNoise, vec2((vObj.x + vObj.z) * 7.0, vObj.y * 0.7)).g;
         } else alb *= 0.8 + 0.3 * n1.r;
         // national paint: each pattern differs in shape as well as colour; team panels stay clean
-        if (nat > 0.5) {
+        // (the plinth under a building stays unpainted)
+        if (nat > 0.5 && !(nat > 8.5 && vWp.y < 0.1)) {
           bool big = nat > 8.5; if (big) nat -= 8.0;
           vec3 p = vObj;
           float shade = clamp(dot(alb, vec3(0.3, 0.55, 0.15)) / max(dot(vCol, vec3(0.3, 0.55, 0.15)), 0.02), 0.45, 1.25);
           vec3 base; vec3 pat; float m = 0.0, seam = 0.0;
           if (nat == 1.0) {        // splinter: moss and slate shards
-            vec2 q = vec2(p.x + p.y * 0.7, p.z - p.y * 0.5) * 4.2;
+            vec2 q = vec2(p.x + p.y * 0.7, p.z - p.y * 0.5) * 1.7 + (texture2D(uNoise, pu * 0.6).rg - 0.5) * 0.9;
             float a = step(0.5, fract(q.x * 0.62 + q.y * 0.31)), b = step(0.55, fract(q.y * 0.7 - q.x * 0.45));
-            base = vec3(0.27, 0.31, 0.2); pat = vec3(0.045, 0.085, 0.022); m = a * b + (1.0 - a) * (1.0 - b) * 0.55;
+            base = vec3(0.19, 0.23, 0.14); pat = vec3(0.07, 0.115, 0.04); m = a * b + (1.0 - a) * (1.0 - b) * 0.55;
           } else if (nat == 2.0) { // cooled lava: black rock split by glowing seams
             float t = texture2D(uNoise, pu * 0.75 + p.y * 0.3).b;
             base = vec3(0.55, 0.16, 0.05); pat = vec3(0.022, 0.015, 0.013); m = smoothstep(0.47, 0.5, t);
@@ -1676,7 +1677,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
           } else if (nat == 5.0) { // fortress masonry in oxblood
             vec2 q = vec2(flatTop ? p.x : p.x + p.z, flatTop ? p.z : p.y) * vec2(4.0, 7.0); q.x += step(1.0, mod(q.y, 2.0)) * 0.5;
             vec2 f = fract(q);
-            base = vec3(0.2, 0.022, 0.018); pat = vec3(0.012, 0.01, 0.01); m = max(step(f.x, 0.1), step(f.y, 0.16));
+            // masonry on the walls only; hulls and roofs are weathered flat oxblood
+            float soft = smoothstep(0.35, 0.75, texture2D(uNoise, pu * 0.55 + p.y * 0.2).g);
+            base = vec3(0.17, 0.026, 0.02); pat = vec3(0.045, 0.014, 0.012);
+            m = big && !flatTop ? max(step(f.x, 0.07), step(f.y, 0.11)) * 0.7 : soft * 0.6;
           } else if (nat == 6.0) { // dune bands
             base = vec3(0.56, 0.34, 0.11); pat = vec3(0.14, 0.05, 0.015); m = step(0.62, fract(p.z * 3.4 + p.y * 3.0 + sin(p.x * 7.0) * 0.45));
           } else if (nat == 7.0) { // bog blotches
@@ -1687,7 +1691,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
           }
           float cover = (big ? 0.62 : k == 1.0 ? 0.6 : 0.86) * (1.0 - team);
           if (big) m = mix(nat < 4.5 ? 0.08 : 0.2, m, nat < 4.5 ? 0.92 : 0.7);
-          if (big && nat < 4.5) cover = 0.82 * (1.0 - team); // pale composite needs more paint to tell nations apart
+          if (big && nat < 4.5) cover = 0.7 * (1.0 - team); // pale composite needs more paint to tell nations apart
+          // roofs stay calmer than walls, so the shape of a building reads
+          if (big && flatTop) m = mix(m, 0.3, 0.55);
           alb = mix(alb, mix(base, pat, m) * shade, cover);
           alb = mix(alb, vec3(3.2, 0.7, 0.03), seam * (1.0 - team) * 0.8);
           metal *= 1.0 - cover * 0.6; rough = mix(rough, 0.68, cover * 0.6);
@@ -1848,7 +1854,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     cell(F.streak, (u, v) => [1, Math.pow(Math.max(0, 1 - Math.abs(v)), 2.4) * Math.pow(Math.max(0, 1 - Math.abs(u)), 0.55)]);
     cell(F.flame, flame(31)); cell(F.flame2, flame(57)); cell(F.flame3, flame(83));
     cell(F.splat, (u, v, r) => { const n = fbm(u * 4 + 2, v * 4 + 44); return [0.75 + n * 0.4, smooth(0.55, 0.4, r + (0.5 - n) * 1.5) + (noise(u * 11, v * 11) > 0.76 && r < 0.95 ? 1 : 0)]; });
-    cell(F.scorch, (u, v, r) => { const n = fbm(u * 4 + 61, v * 4 + 3), an = Math.atan2(v, u), rays = noise(an * 7, 3) * 0.3; return [0.25 + n * 0.5, smooth(0.98, 0.15, r + (0.5 - n) * 0.9 - rays + 0.12) * 0.93]; });
+    cell(F.scorch, (u, v, r) => { const n = fbm(u * 4 + 61, v * 4 + 3), an = Math.atan2(v, u), rays = noise(an * 7, 3) * 0.08; return [0.25 + n * 0.5, smooth(1.0, 0.05, r + (0.5 - n) * 0.7 - rays + 0.1) * 0.72]; });
     cell(F.crater, (u, v, r) => { const n = fbm(u * 5 + 12, v * 5 + 70), rr = r + (0.5 - n) * 0.35; const rim = Math.exp(-Math.pow((rr - 0.58) / 0.1, 2)); return [0.1 + rim * (0.75 - v * 0.6 - u * 0.3) + smooth(0.6, 1, rr) * 0.25, smooth(0.98, 0.55, rr)]; });
     cell(F.box, (u, v) => { const qx = Math.max(Math.abs(u) - 0.5, 0), qy = Math.max(Math.abs(v) - 0.5, 0); return [1, Math.pow(Math.max(0, 1 - Math.hypot(qx, qy) / 0.46), 1.6)]; });
     cell(F.team, (u, v, r) => [1, Math.exp(-Math.pow((r - 0.8) / 0.055, 2)) + 0.16 * smooth(0.8, 0.5, r)]);
@@ -1942,7 +1948,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 4.0;
         c += texture2D(tSrc, vUv + px * vec2(-1.0,-1.0)).rgb + texture2D(tSrc, vUv + px * vec2(1.0,-1.0)).rgb + texture2D(tSrc, vUv + px * vec2(-1.0,1.0)).rgb + texture2D(tSrc, vUv + px).rgb;
         c /= 8.0;
-        if (thresh > 0.0) { float l = max(c.r, max(c.g, c.b)); c *= max(l - thresh, 0.0) / max(l, 1e-4); c = min(c, vec3(8.0)); }
+        if (thresh > 0.0) { float l = max(c.r, max(c.g, c.b)); c *= max(l - thresh, 0.0) / max(l, 1e-4); c = min(c, vec3(5.0)); }
         gl_FragColor = vec4(c, 1.0); }`, { tSrc: { value: null }, px: { value: new THREE.Vector2() }, thresh: { value: 0 } });
     const up = mk(`uniform sampler2D tSrc; uniform vec2 px; varying vec2 vUv;
       void main(){ vec3 c = texture2D(tSrc, vUv + px * vec2(-1.0,0.0)).rgb + texture2D(tSrc, vUv + px * vec2(1.0,0.0)).rgb + texture2D(tSrc, vUv + px * vec2(0.0,-1.0)).rgb + texture2D(tSrc, vUv + px * vec2(0.0,1.0)).rgb;
@@ -1978,7 +1984,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         let src = main;
         gl.autoClear = false;
         for (let i = 0; i < levels; i++) {
-          down.uniforms.tSrc.value = src.texture; down.uniforms.px.value.set(1 / src.width, 1 / src.height); down.uniforms.thresh.value = i ? 0 : 0.95;
+          down.uniforms.tSrc.value = src.texture; down.uniforms.px.value.set(1 / src.width, 1 / src.height); down.uniforms.thresh.value = i ? 0 : 1.2;
           pass(down, mips[i]); src = mips[i];
         }
         for (let i = levels - 1; i > 0; i--) {
@@ -2258,9 +2264,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
             if (w < 0.28) discard;
             float t = uTime;
             vec2 g = vec2(0.0);
-            g += (texture2D(uNoise, p * 0.11 + vec2(t * 0.018, t * 0.011)).rg - 0.5) * 0.6;
-            g += (texture2D(uNoise, p * 0.29 - vec2(t * 0.024, -t * 0.016)).rg - 0.5) * 0.4;
-            g.x += cos(p.x * 2.1 + p.y * 0.7 + t * 1.7) * 0.1; g.y += cos(p.y * 2.6 - p.x * 0.9 + t * 1.4) * 0.1;
+            g += (texture2D(uNoise, p * 0.11 + vec2(t * 0.018, t * 0.011)).rg - 0.5) * 0.3;
+            g += (texture2D(uNoise, p * 0.29 - vec2(t * 0.024, -t * 0.016)).rg - 0.5) * 0.14;
+            // three swells crossing at angles, their crests bent by the noise
+            float bend = texture2D(uNoise, p * 0.07).r * 5.0;
+            g += vec2(0.92, 0.39) * cos(dot(p, vec2(0.92, 0.39)) * 1.7 + t * 1.3 + bend) * 0.13;
+            g += vec2(-0.37, 0.93) * cos(dot(p, vec2(-0.37, 0.93)) * 2.9 + t * 1.8 + bend) * 0.09;
+            g += vec2(0.6, -0.8) * cos(dot(p, vec2(0.6, -0.8)) * 4.7 + t * 2.4) * 0.045;
             vec3 n = normalize(vec3(-g.x * 0.75, 1.0, -g.y * 0.75));
             vec3 v = normalize(vec3(0.0, ${SINP.toFixed(4)}, ${COSP.toFixed(4)}));
             vec3 r = reflect(-v, n);
@@ -2269,6 +2279,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
             float depth = smoothstep(0.42, 0.96, w);
             vec3 c = mix(uShallow, uDeep, depth);
             c = mix(c, sky, clamp(fres * 2.2, 0.0, 0.75));
+            // light playing on the shallows
+            float web = 1.0 - abs(texture2D(uNoise, p * 0.55 + g * 0.3 + t * 0.012).g - texture2D(uNoise, p * 0.47 - g * 0.3 - t * 0.015).r) * 3.0;
+            c += uShallow * pow(clamp(web, 0.0, 1.0), 4.0) * (1.0 - depth) * 0.45;
             vec3 l = normalize(vec3(-0.6, 0.72, 0.36));
             c += vec3(1.4, 1.15, 0.85) * pow(max(dot(r, l), 0.0), 90.0);
             float fn = texture2D(uNoise, p * 0.62 + vec2(t * 0.03, 0.0)).g;
@@ -2313,7 +2326,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const bmat = batchMaterial(U), lmat = leafMaterial(U);
     const atlas = makeAtlas();
     const contactS = new Sprites(scene, atlas, U, 2200, false, 1);
-    const decalS = new Sprites(scene, atlas, U, 700, false, 2);
+    const decalS = new Sprites(scene, atlas, U, 1600, false, 2);
     const alphaS = new Sprites(scene, atlas, U, 3600, false, 3);
     const addS = new Sprites(scene, atlas, U, 4200, true, 4);
     const post = makePost(gl);
@@ -2466,7 +2479,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
           if (g < 0.012) scars.push([hash(x, y, 142) < 0.5 ? F.crater : F.scorch, x + 0.5, y + 0.5, 0.7 + hash(x, y, 141) * 1.3, hash(x, y, 143) * TAU]);
           else if (g < 0.0148) add('junk', x + 0.5, 0, y + 0.5, g * 9000, 1.4);
           else if (g < 0.0162) add('ruin', x + 0.5, 0, y + 0.5, hash(x, y, 144) * TAU, 0.85);
-          else if (g < 0.0172) { add('hulk', x + 0.5, 0, y + 0.5, hash(x, y, 145) * TAU, 1); scars.push([F.scorch, x + 0.5, y + 0.5, 2, g * 500]); }
+          else if (g < 0.0172) { add('hulk', x + 0.5, 0, y + 0.5, hash(x, y, 145) * TAU, 1); scars.push([F.scorch, x + 0.5, y + 0.5, 1.4, g * 500]); }
           else if (g < 0.019) add('stakes', x + 0.5, 0, y + 0.5, hash(x, y, 146) * TAU, 1);
         }
         if ((t === K.GRASS || t === K.SAND) && hash(x, y, 80) < 0.3) add(hash(x, y, 81) < 0.7 ? 'tuft' : 'pebble', x + hash(x, y, 82), 0, y + hash(x, y, 83), hash(x, y, 84) * TAU, 0.7 + hash(x, y, 85) * 0.5);
@@ -2491,7 +2504,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const i = y * W + x, v = map.ore[i];
         if (!(v > 0)) continue;
         const gem = map.gems && map.gems[i] ? 1 : 0, fr = v / (gem ? r.maxGem : r.maxOre), lv = fr > 0.6 ? 2 : fr > 0.25 ? 1 : 0;
-        putAt((gem ? 'gem' : 'ore') + lv, x + 0.5, 0, y + 0.5, hash(x, y, 51) * TAU, 1, WHITE);
+        const ox = x + 0.5 + (hash(x, y, 54) - 0.5) * 0.5, oz = y + 0.5 + (hash(x, y, 55) - 0.5) * 0.5;
+        decalS.add(ox, 0.025, oz, 1.9, 1.9, hash(x, y, 56) * TAU, F.splat, gem ? 0.07 : 0.11, gem ? 0.02 : 0.072, gem ? 0.07 : 0.018, 0.5, 2);
+        putAt((gem ? 'gem' : 'ore') + lv, ox, 0, oz, hash(x, y, 51) * TAU, 0.75 + hash(x, y, 57) * 0.55, WHITE);
         if (hash(x, y, (vt * 2) | 0) > (gem ? 0.95 : 0.98)) { const s = Math.sin((vt * 2 % 1) * Math.PI) * 0.45; addS.add(x + hash(x, y, 52), 0.3, y + hash(x, y, 53), s, s, 0.4, F.glow, 2.5, 2.2, 1.3, 1, 0); }
       }
     }
@@ -2510,7 +2525,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       decals.push(Object.assign({ f: frame, x, z, w: size, h: size, rot: rnd(0, TAU), r: 1, g: 1, b: 1, a: 1, t: 0, life: 40, grow: 0 }, o));
       if (decals.length > MAXDECALS) decals.shift();
     }
-    const scorch = (x, z, s, life) => decal(F.scorch, x, z, s, { r: 0.035, g: 0.026, b: 0.02, a: 0.9, life: life || 40 });
+    const scorch = (x, z, s, life) => decal(F.scorch, x, z, s, { r: 0.06, g: 0.04, b: 0.025, a: 0.8, life: life || 40 });
     const crater = (x, z, s, life) => decal(F.crater, x, z, s, { r: 0.3, g: 0.22, b: 0.15, a: 1, life: life || 45 });
     const blood = (x, z, s, o) => decal(F.splat, x, z, s, Object.assign({ r: 0.16, g: 0.004, b: 0.002, a: 0.92, life: 12 }, o));
     function body(b) { b.t = 0; bodies.push(b); if (bodies.length > MAXBODIES) bodies.shift(); return b; }
@@ -2562,7 +2577,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       if (water) splashFx(x, z, s);
       else if (y < 0.3 && !o.noGround && size >= 0.55) { if (size >= 1) crater(x, z, size * 1.5); scorch(x, z, size * rnd(2, 2.6)); }
       y = Math.max(0.05, y);
-      flashP(x, y + 0.25, z, s * 2.4 + 0.7, 0.13);
+      flashP(x, y + 0.25, z, s * 1.5 + 0.45, 0.1, [5, 2.9, 1.2]);
       light(x, y + 0.6, z, 0xff8a2a, 6 + s * 14, 0.35 + s * 0.12, 3 + s * 4);
       const nf = Math.round((7 + size * 11) * capScale);
       for (let i = 0; i < nf; i++) {
@@ -3005,9 +3020,14 @@ var MC = globalThis.MC || (globalThis.MC = {});
       if (d.submerged && !(e.firingT != null && e.firingT < 1)) y -= 0.07;
       let alpha = 1;
       if (e.cloaked) alpha = mine ? 0.55 : 0.3;
-      const face = e.facing || 0, tf = e.turretFacing != null ? e.turretFacing : face;
+      let face = e.facing || 0, tf = e.turretFacing != null ? e.turretFacing : face;
+      if (rec) {
+        const turn = (from, to, rate) => from == null ? to : from + (to - from - TAU * Math.round((to - from) / TAU)) * Math.min(1, gdt * rate);
+        face = rec.sf = turn(rec.sf, face, inf ? 14 : 18);
+        tf = rec.stf = turn(rec.stf, tf, inf ? 16 : 20);
+      }
       const w = d.weapon && MC.WEAPONS[d.weapon];
-      const recoil = e.firingT != null && e.firingT < 0.14 ? 1 - e.firingT / 0.14 : 0;
+      const rq = e.firingT != null && e.firingT < 0.26 ? 1 - e.firingT / 0.26 : 0, recoil = rq * rq * rq;
       let ox = 0, oz = 0;
       if (recoil) { const k = inf ? 0.008 : 0.07; ox = -Math.cos(tf) * recoil * k; oz = -Math.sin(tf) * recoil * k; }
       const rad = d.radius || 0.3;
@@ -3089,6 +3109,17 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const ba = e.buildAnim != null ? clamp(e.buildAnim, 0, 1) : 1;
       const sell = e.selling || 0;
       const up = Math.max(0.03, Math.min(ba, 1 - sell));
+      // the last girder lands: a ring of dust rolls out from the footings
+      if (rec) {
+        if (rec.ba < 1 && ba >= 1 && d.role !== 'wall' && !d.water) {
+          ringP(cx, 0.08, cz, 0.3, Math.max(W, H) * 1.15, 0.8, [0.34, 0.27, 0.18], false, 0.65);
+          for (let i = 0; i < 6 + W * H * 2; i++) {
+            const g = rnd(0, TAU);
+            smoke(cx + Math.cos(g) * W * 0.55, 0.1, cz + Math.sin(g) * H * 0.55, { vx: Math.cos(g) * rnd(0.4, 1.1), vz: Math.sin(g) * rnd(0.4, 1.1), vy: rnd(0.05, 0.3), drag: 2, life: rnd(0.7, 1.4), s: rnd(0.2, 0.4), c: [0.24, 0.19, 0.12], a: 0.6 });
+          }
+        }
+        rec.ba = ba;
+      }
       const glow = e.invulnT > 0 ? 1 : 0, alpha = e.cloaked ? 0.55 : 1;
       let top = 0.8;
       if (up > 0.6 && !d.water) contactS.add(cx, 0.033, cz, W * 1.32, H * 1.32, 0, F.box, 0, 0, 0, d.role === 'wall' ? 0.5 : 0.72, 2);
@@ -3409,12 +3440,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const rect = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
     function groundEllipse(x, z, rad) { const p = S2(x, 0, z), k = scale(); ctx.beginPath(); ctx.ellipse(p.x, p.y, Math.max(0.1, rad * k), Math.max(0.1, rad * k * SINP), 0, 0, TAU); }
     function groundRect(x0, z0, w, d) { const p = S2(x0, 0, z0), k = scale(); return [p.x, p.y, w * k, d * k * SINP]; }
-    function healthBar(x, y, w, ratio) {
+    function healthBar(x, y, w, ratio, trail) {
       const n = clamp(Math.round(w / 6), 5, 24), pw = w / n;
       rect(x - w / 2 - 1.5, y - 1.5, w + 2, 7, 'rgba(6,5,5,0.88)');
       const col = ratio > 0.55 ? '#6fe23a' : ratio > 0.28 ? '#ffb520' : '#ff3a22';
       const lit = Math.max(1, Math.ceil(ratio * n));
-      for (let i = 0; i < n; i++) rect(x - w / 2 + i * pw, y, pw - 1, 4, i < lit ? col : '#2e2a26');
+      const was = trail > ratio ? Math.ceil(trail * n) : lit;
+      for (let i = 0; i < n; i++) rect(x - w / 2 + i * pw, y, pw - 1, 4, i < lit ? col : i < was ? '#ffe9c2' : '#2e2a26');
     }
     function corners(x, y, w, h, c) {
       const k = Math.min(w, h) * 0.22;
@@ -3461,10 +3493,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
           ctx.globalAlpha = 1;
         }
         const ratio = e.maxHp ? clamp(e.hp / e.maxHp, 0, 1) : 1;
+        const rec = recs.get(e.id);
+        if (rec) rec.hpShown = rec.hpShown == null || rec.hpShown < ratio ? ratio : Math.max(ratio, rec.hpShown - gdt * (0.12 + (rec.hpShown - ratio) * 2.5));
         const p = S2(a[0], a[1] + a[3], a[2]);
         const top = p.y - (isB ? 4 : 9);
         const w = isB ? d.size[0] * k * 0.8 : Math.max(20, (d.radius || 0.3) * k * 2);
-        if (sel || hov || e.champion || (ratio < 0.35 && mine)) healthBar(p.x, top, w, ratio);
+        if (sel || hov || e.champion || (ratio < 0.35 && mine)) healthBar(p.x, top, w, ratio, rec && rec.hpShown);
         if (e.champion) {
           const lv = clamp(e.level || 1, 1, 5), by = top - 11;
           rect(p.x - 25, by - 6, 50, 11, 'rgba(10,8,6,0.82)');
@@ -3595,7 +3629,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
       const k = scale(), hw = vw / 2 / k, hh = vh / 2 / (k * SINP);
       view_.x0 = camera.x - hw - 2; view_.x1 = camera.x + hw + 2; view_.z0 = camera.y - hh - 2; view_.z1 = camera.y + hh + 4;
-      if (shakeAmt > 0.2) { shx = (Math.random() - 0.5) * shakeAmt; shy = (Math.random() - 0.5) * shakeAmt; shakeAmt *= Math.pow(0.02, rdt); } else shakeAmt = shx = shy = 0;
+      if (shakeAmt > 0.2) { shx = (Math.sin(now * 53) + Math.sin(now * 31 + 1.7)) * shakeAmt * 0.27; shy = (Math.sin(now * 47 + 4.1) + Math.sin(now * 29)) * shakeAmt * 0.27; shakeAmt *= Math.pow(0.02, rdt); } else shakeAmt = shx = shy = 0;
 
       const pid = view.playerId;
       const me = pid != null ? game.players[pid] : null;
