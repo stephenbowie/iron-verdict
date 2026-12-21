@@ -1,10 +1,15 @@
-// Two-player online play: invite link, peer-to-peer (PeerJS / WebRTC), deterministic lockstep.
-// Both browsers run the same simulation; only player orders cross the wire.
+// Online play for up to 8: invite link, peer-to-peer (PeerJS / WebRTC), deterministic lockstep.
+// Every browser runs the same simulation; only player orders cross the wire. The host is the hub:
+// guests send it their orders, and it sends everyone one combined bundle per turn.
 var MC = globalThis.MC || (globalThis.MC = {});
 (function () {
   const LIB = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-  const CHECK_EVERY = 90;
-  let peer = null, conn = null, lobby = null, match = null, rtt = 100, friendNation = null;
+  const CHECK_EVERY = 90, MAX_PLAYERS = 8;
+  let peer = null, lobby = null, match = null;
+  let guests = [];       // host: [{conn, nation, rtt, pid, gone}] in join order
+  let upstream = null;   // guest: connection to the host
+  let beat = null;
+  const SILENCE = 15000;
 
   function loadLib() {
     if (globalThis.Peer) return Promise.resolve();
@@ -61,20 +66,31 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
   function close() {
     match = null;
-    if (conn) { const c = conn; conn = null; c.close(); }
+    clearInterval(beat);
+    const open = guests.map((g) => g.conn).concat(upstream || []);
+    guests = [];
+    upstream = null;
+    for (const c of open) c.close();
     if (peer) { peer.destroy(); peer = null; }
     closeLobby();
   }
 
-  function listen(c, onMessage, onLost) {
-    conn = c;
+  const send = (c, m) => { if (c && c.open) c.send(m); };
+  const broadcast = (m) => { for (const g of guests) if (!g.gone) send(g.conn, m); };
+
+  // Calls onMessage for game messages and onLost once; isCurrent filters out stale connections.
+  function listen(c, isCurrent, onMessage, onPong, onLost) {
     c.on('data', (m) => {
-      if (conn !== c || !m) return;
-      if (m.type === 'ping') c.send({ type: 'pong', at: m.at });
-      else if (m.type === 'pong') rtt = performance.now() - m.at;
+      if (!isCurrent() || !m) return;
+      c.lastSeen = performance.now();
+      if (m.type === 'beat') return;
+      if (m.type === 'bye') { lost(); return; }
+      if (m.type === 'ping') send(c, { type: 'pong', at: m.at });
+      else if (m.type === 'pong') onPong(performance.now() - m.at);
       else onMessage(m);
     });
-    const lost = () => { if (conn !== c) return; conn = null; onLost(); };
+    let done = false;
+    const lost = () => { if (done || !isCurrent()) return; done = true; onLost(); };
     c.on('close', lost);
     c.on('error', lost);
   }
@@ -82,7 +98,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   /* ---------- host ---------- */
   async function host() {
     close();
-    const ui = openLobby('Play with a friend');
+    const ui = openLobby('Play with friends');
     const linkRow = node('div', ui.body, undefined, 'net-link');
     const link = node('input', linkRow);
     link.readOnly = true;
@@ -94,11 +110,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
       else document.execCommand('copy');
       copy.textContent = 'Copied';
     };
-    if (location.protocol === 'file:') node('p', ui.body, 'You opened the game from a file, so this link only works on this computer. Put the game on a web host to invite a friend.', 'net-warn');
+    if (location.protocol === 'file:') node('p', ui.body, 'You opened the game from a file, so this link only works on this computer. Put the game on a web host to invite friends.', 'net-warn');
+    const roster = node('p', ui.body, '', 'net-status');
 
     const nation = choice(ui.body, 'Your nation', nationOptions(), 'skarn');
     nationNote(ui.body, nation);
-    const mode = choice(ui.body, 'Mode', [['versus', 'You vs friend'], ['coop', 'Co-op vs CPU']], 'versus');
+    const mode = choice(ui.body, 'Mode', [['ffa', 'Free for all'], ['teams', 'Two teams'], ['coop', 'Everyone vs CPU']], 'ffa');
     const cpus = choice(ui.body, 'CPU armies', [0, 1, 2, 3, 4, 5, 6].map((n) => [n, String(n)]), 0);
     const difficulty = choice(ui.body, 'CPU skill', [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']], 'normal');
     const size = choice(ui.body, 'Map size', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], 'medium');
@@ -109,54 +126,77 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const start = node('button', ui.body, 'Start battle', 'big-btn');
     start.disabled = true;
 
+    const ready = () => guests.filter((g) => g.nation);
+    function refresh() {
+      const list = ready();
+      start.disabled = !list.length;
+      roster.textContent = 'Players ' + (1 + list.length) + ' of ' + MAX_PLAYERS +
+        list.map((g, i) => ' · P' + (i + 2) + ' ' + MC.NATIONS[g.nation].name).join('');
+    }
+    refresh();
+
     try { await loadLib(); } catch (e) { ui.say(e.message); return; }
     if (!lobby) return;
     const id = 'iv-' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
     peer = new globalThis.Peer(id);
     peer.on('open', () => {
       link.value = location.href.split('#')[0] + '#join=' + id;
-      ui.say('Send the link to your friend, then wait here.');
+      ui.say('Send this one link to all your friends. Start when everyone is listed.');
     });
     peer.on('error', (e) => ui.say('Connection problem: ' + e.type));
     peer.on('connection', (c) => {
-      if (conn) { c.on('open', () => c.close()); return; }
-      c.on('open', () => c.send({ type: 'ping', at: performance.now() }));
-      listen(c, (m) => {
-        if (match) return onMatchMessage(m);
-        if (m.type === 'join' && MC.NATIONS[m.nation]) {
-          friendNation = m.nation;
-          start.disabled = false;
-          ui.say('Friend connected (' + MC.NATIONS[m.nation].name + '). Start when ready.');
-          c.send({ type: 'ping', at: performance.now() });
+      const g = { conn: c, nation: null, rtt: 150, pid: -1, gone: false };
+      c.on('open', () => {
+        if (match || guests.length >= MAX_PLAYERS - 1) {
+          send(c, { type: 'refused', why: match ? 'That match has already started.' : 'The lobby is full.' });
+          setTimeout(() => c.close(), 500);
+          return;
         }
-      }, () => {
-        if (match) return friendLeft();
-        start.disabled = true;
-        ui.say('Your friend disconnected. The link still works.');
+        guests.push(g);
+        send(c, { type: 'ping', at: performance.now() });
+      });
+      listen(c, () => guests.includes(g), (m) => {
+        if (match) return onGuestMessage(g, m);
+        if (m.type === 'join' && MC.NATIONS[m.nation]) {
+          g.nation = m.nation;
+          send(c, { type: 'ping', at: performance.now() });
+          refresh();
+        }
+      }, (rtt) => { g.rtt = rtt; }, () => {
+        if (match) return guestLeft(g);
+        guests = guests.filter((x) => x !== g);
+        refresh();
       });
     });
 
     start.onclick = () => {
-      if (!conn) return;
-      const coop = mode.value === 'coop';
-      let count = Number(cpus.value);
-      if (coop && !count) count = 1;
+      // Anyone still choosing a nation is left out.
+      for (const g of guests.filter((x) => !x.nation)) { send(g.conn, { type: 'refused', why: 'The match started without you.' }); }
+      guests = ready();
+      if (!guests.length) return;
+      const humans = 1 + guests.length;
+      const coop = mode.value === 'coop', teams = mode.value === 'teams';
+      let count = Math.min(Number(cpus.value), MAX_PLAYERS - humans);
+      if (coop && !count && humans < MAX_PLAYERS) count = 1;
       const ids = Object.keys(MC.NATIONS);
-      const colors = MC.PLAYER_COLORS;
-      const army = (id) => ({ nation: id, faction: MC.NATIONS[id].faction });
-      const players = [
-        Object.assign(army(nation.value), { color: colors[0], team: 0, isAI: false }),
-        Object.assign(army(friendNation), { color: colors[1], team: coop ? 0 : 1, isAI: false }),
-      ];
-      for (let i = 0; i < count; i++) {
-        players.push(Object.assign(army(ids[Math.floor(Math.random() * ids.length)]), { color: colors[2 + i], team: coop ? 1 : 2 + i, isAI: true, difficulty: difficulty.value }));
-      }
+      const nations = [nation.value].concat(guests.map((g) => g.nation));
+      for (let i = 0; i < count; i++) nations.push(ids[Math.floor(Math.random() * ids.length)]);
+      const players = nations.map((n, i) => ({
+        nation: n, faction: MC.NATIONS[n].faction, color: MC.PLAYER_COLORS[i],
+        isAI: i >= humans, difficulty: difficulty.value,
+        team: coop ? (i < humans ? 0 : 1) : teams ? i % 2 : i,
+        name: i < humans ? 'Player ' + (i + 1) : 'CPU ' + (i - humans + 1),
+      }));
+      // Crowded matches need room to fit every base.
+      const mapSize = players.length > 6 ? 'large' : players.length > 4 && size.value === 'small' ? 'medium' : size.value;
+      // Orders travel guest -> host -> everyone, so the delay covers a full round trip.
+      const worst = Math.max(...guests.map((g) => g.rtt));
       const cfg = {
-        players, mapSize: size.value, theme: theme.value, credits: Number(credits.value),
+        players, humans, mapSize, theme: theme.value, credits: Number(credits.value),
         superweapons: !!supers.value, crates: !!crates.value, seed: 1 + Math.floor(Math.random() * 99999),
-        delay: Math.max(4, Math.min(15, Math.ceil((rtt / 2 + 70) / (MC.DT * 1000)))),
+        delay: Math.max(5, Math.min(20, Math.ceil((worst + 100) / (MC.DT * 1000)))),
       };
-      conn.send({ type: 'start', cfg });
+      guests.forEach((g, i) => { g.pid = i + 1; send(g.conn, { type: 'start', cfg, you: g.pid }); });
       begin(cfg, 0);
     };
   }
@@ -176,17 +216,23 @@ var MC = globalThis.MC || (globalThis.MC = {});
     peer.on('error', (e) => ui.say(e.type === 'peer-unavailable' ? 'Invite not found. Ask your friend to keep the lobby open and send a new link.' : 'Connection problem: ' + e.type));
     peer.on('open', () => {
       const c = peer.connect(id, { reliable: true, serialization: 'json' });
-      c.on('open', () => { go.disabled = false; ui.say('Connected. Pick your army and join.'); });
-      listen(c, (m) => {
-        if (match) return onMatchMessage(m);
-        if (m.type === 'start') begin(m.cfg, 1);
-      }, () => { if (match) friendLeft(); else ui.say('The host closed the lobby.'); });
+      upstream = c;
+      let refused = '';
+      c.on('open', () => { go.disabled = false; ui.say('Connected. Pick your nation and join.'); });
+      listen(c, () => upstream === c, (m) => {
+        if (match) return onHostMessage(m);
+        if (m.type === 'start') begin(m.cfg, m.you);
+        else if (m.type === 'refused') { refused = m.why; go.disabled = true; ui.say(refused); }
+      }, () => {}, () => { if (match) hostLeft(); else ui.say(refused || 'The host closed the lobby.'); });
     });
+    setTimeout(() => {
+      if (lobby && upstream && !upstream.open) ui.say('Still connecting. A VPN or your network may be blocking a direct link. Try another network, such as a phone hotspot.');
+    }, 15000);
     go.onclick = () => {
       if (MC.Audio) MC.Audio.init();
-      conn.send({ type: 'join', nation: nation.value });
+      send(upstream, { type: 'join', nation: nation.value });
       go.disabled = nation.disabled = true;
-      ui.say('Waiting for your friend to start…');
+      ui.say('You are in. Waiting for the host to start…');
     };
   }
 
@@ -194,31 +240,104 @@ var MC = globalThis.MC || (globalThis.MC = {});
   function begin(cfg, localId) {
     closeLobby();
     const m = {
-      localId, delay: cfg.delay, turn: 0, applying: false,
-      pending: [], mine: new Map(), theirs: new Map(), myHash: new Map(), theirHash: new Map(), broken: false,
+      localId, humans: cfg.humans, delay: cfg.delay, turn: 0, applying: false, pending: [], broken: false,
+      bundles: new Map(),  // turn -> {cmds: [[pid, orders]], drop: [pid]}
+      inbox: new Map(),    // host: turn -> Map(pid -> orders)
+      nextBundle: cfg.delay, gone: new Set(), drops: [], myHash: new Map(), theirHash: new Map(),
       queue(c) { this.pending.push(c); },
     };
-    for (let t = 0; t < cfg.delay; t++) { m.mine.set(t, []); m.theirs.set(t, []); }
+    for (let t = 0; t < cfg.delay; t++) m.bundles.set(t, { cmds: [], drop: [] });
     match = m;
+    startBeat();
     MC.startMatch(cfg, m);
   }
 
-  function onMatchMessage(m) {
-    if (m.type !== 'turn') return;
-    match.theirs.set(m.turn, m.cmds);
-    if (m.check) { match.theirHash.set(m.check[0], m.check[1]); compare(match, m.check[0]); }
-    // A background tab gets no animation frames, so advance on incoming turns instead.
-    if (document.hidden && MC.pumpMatch) MC.pumpMatch();
+  // A closed tab or lost connection is often not reported, so both ends check for silence.
+  function startBeat() {
+    clearInterval(beat);
+    let last = performance.now();
+    for (const g of guests) g.conn.lastSeen = last;
+    if (upstream) upstream.lastSeen = last;
+    beat = setInterval(() => {
+      if (!match) { clearInterval(beat); return; }
+      const now = performance.now();
+      const frozen = now - last > 5000; // this tab itself stalled, so give the others a fresh start
+      last = now;
+      const links = match.localId === 0 ? guests.filter((g) => !g.gone).map((g) => [g.conn, () => guestLeft(g)]) : [[upstream, hostLeft]];
+      for (const [c, lost] of links) {
+        if (!c) continue;
+        send(c, { type: 'beat' });
+        if (frozen) c.lastSeen = now;
+        else if (now - c.lastSeen > SILENCE) { c.close(); lost(); }
+      }
+    }, 2000);
   }
 
-  function compare(m, turn) {
-    if (!m.myHash.has(turn) || !m.theirHash.has(turn)) return;
-    if (m.myHash.get(turn) !== m.theirHash.get(turn) && !m.broken) {
-      m.broken = true;
-      banner('The two games went out of sync. Start a new match (both use the same browser).');
+  // Background tabs get no animation frames, so they advance when messages arrive.
+  const wake = () => { if (document.hidden && MC.pumpMatch) MC.pumpMatch(); };
+
+  function addOrders(turn, pid, orders) {
+    if (!match.inbox.has(turn)) match.inbox.set(turn, new Map());
+    match.inbox.get(turn).set(pid, orders);
+  }
+
+  // Host: send out every turn for which all remaining players have reported.
+  function flush() {
+    const m = match;
+    for (;;) {
+      const got = m.inbox.get(m.nextBundle);
+      if (!got || !got.has(0)) return;
+      for (const g of guests) if (!g.gone && !got.has(g.pid)) return;
+      const bundle = { cmds: [...got].sort((a, b) => a[0] - b[0]), drop: m.drops.splice(0) };
+      m.bundles.set(m.nextBundle, bundle);
+      broadcast({ type: 'bundle', turn: m.nextBundle, bundle });
+      m.inbox.delete(m.nextBundle);
+      m.nextBundle++;
     }
-    m.myHash.delete(turn);
-    m.theirHash.delete(turn);
+  }
+
+  function onGuestMessage(g, msg) {
+    if (msg.type !== 'turn' || g.gone || !Array.isArray(msg.cmds)) return;
+    addOrders(msg.turn, g.pid, msg.cmds);
+    if (msg.check) compare(msg.check[0], g.pid, msg.check[1]);
+    flush();
+    wake();
+  }
+
+  function onHostMessage(msg) {
+    if (msg.type === 'bundle') { match.bundles.set(msg.turn, msg.bundle); wake(); }
+    else if (msg.type === 'desync') desync();
+  }
+
+  function guestLeft(g) {
+    if (g.gone || g.pid < 0) return;
+    g.gone = true;
+    match.drops.push(g.pid);
+    flush();
+    wake();
+  }
+
+  function hostLeft() {
+    match = null;
+    if (MC.goSolo) MC.goSolo();
+    note('The host left. The computer has taken over the other armies.');
+  }
+
+  function desync() {
+    match.broken = true;
+    banner('The games went out of sync. Start a new match (everyone should use Chrome or Edge).');
+  }
+
+  // Host only: compare a guest's state checksum with its own for the same turn.
+  function compare(turn, pid, theirs) {
+    const mine = match.myHash.get(turn);
+    if (mine === undefined) {
+      if (!match.theirHash.has(turn)) match.theirHash.set(turn, []);
+      match.theirHash.get(turn).push([pid, theirs]);
+    } else if (mine !== theirs && !match.broken) {
+      broadcast({ type: 'desync' });
+      desync();
+    }
   }
 
   function checksum(game) {
@@ -229,32 +348,38 @@ var MC = globalThis.MC || (globalThis.MC = {});
     return h;
   }
 
-  // Runs one turn if both sides' orders for it have arrived.
+  // Runs one turn if the orders for it have arrived.
   function step(game, ais) {
     const m = match;
-    if (!m || !m.theirs.has(m.turn)) return false;
+    if (!m || !m.bundles.has(m.turn)) return false;
     let check = null;
     if (m.turn % CHECK_EVERY === 0) {
       check = [m.turn, checksum(game)];
-      m.myHash.set(check[0], check[1]);
-      compare(m, check[0]);
+      if (m.localId === 0) {
+        m.myHash.set(m.turn, check[1]);
+        for (const [pid, h] of m.theirHash.get(m.turn) || []) compare(m.turn, pid, h);
+        m.theirHash.delete(m.turn);
+        m.myHash.delete(m.turn - CHECK_EVERY * 20);
+      }
     }
     const at = m.turn + m.delay;
-    // Round-trip through JSON so both sides apply byte-identical orders.
+    // Round-trip through JSON so everyone applies byte-identical orders.
     const out = JSON.parse(JSON.stringify(m.pending.splice(0)));
-    m.mine.set(at, out);
-    if (conn) conn.send({ type: 'turn', turn: at, cmds: out, check });
+    if (m.localId === 0) { addOrders(at, 0, out); flush(); }
+    else send(upstream, { type: 'turn', turn: at, cmds: out, check });
 
-    const inputs = [];
-    inputs[m.localId] = m.mine.get(m.turn);
-    inputs[1 - m.localId] = m.theirs.get(m.turn);
+    const bundle = m.bundles.get(m.turn);
+    for (const pid of bundle.drop) {
+      m.gone.add(pid);
+      if (MC.takeOver) MC.takeOver(pid);
+      note('Player ' + (pid + 1) + ' left. The computer has taken over their army.');
+    }
     m.applying = true;
-    for (let pid = 0; pid < 2; pid++) for (const c of inputs[pid]) MC.cmd(game, pid, c);
+    for (const [pid, orders] of bundle.cmds) if (!m.gone.has(pid)) for (const c of orders) MC.cmd(game, pid, c);
     MC.step(game);
     for (const ai of ais) ai.update(MC.DT);
     m.applying = false;
-    m.mine.delete(m.turn);
-    m.theirs.delete(m.turn);
+    m.bundles.delete(m.turn);
     m.turn++;
     return true;
   }
@@ -266,15 +391,23 @@ var MC = globalThis.MC || (globalThis.MC = {});
     if (b.textContent !== text) b.textContent = text;
   }
 
-  function friendLeft() {
-    match = null;
-    if (MC.takeOver) MC.takeOver();
-    banner('Your friend left. The computer has taken over their army.');
-    setTimeout(() => banner(''), 6000);
+  let noteUntil = 0;
+  // A short notice that the "waiting" banner must not wipe.
+  function note(text) {
+    banner(text);
+    noteUntil = performance.now() + 5000;
+    setTimeout(() => { if (performance.now() >= noteUntil) banner(''); }, 5100);
   }
+  function status(text) { if (performance.now() >= noteUntil) banner(text); }
+
+  // Closing or reloading the page says goodbye at once.
+  window.addEventListener('pagehide', () => {
+    broadcast({ type: 'bye' });
+    send(upstream, { type: 'bye' });
+  });
 
   MC.Net = {
-    host, join, step, banner, close: () => { banner(''); close(); },
+    host, join, step, status, close: () => { noteUntil = 0; banner(''); close(); },
     get match() { return match; },
   };
 })();

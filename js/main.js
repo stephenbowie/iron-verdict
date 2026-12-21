@@ -18,7 +18,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const size = sizes[cfg.mapSize] || 96;
     const localId = net ? net.localId : 0;
     const players = cfg.players.map((p, i) => Object.assign({}, p, {
-      name: i === localId ? 'You' : p.isAI ? 'CPU ' + (net ? i - 1 : i) : 'Friend',
+      name: i === localId ? 'You' : p.name || 'CPU ' + i,
       credits: cfg.credits,
     }));
     const map = MC.createMap({ width: size, height: size, players: players.length, seed: cfg.seed, theme: cfg.theme });
@@ -48,11 +48,16 @@ var MC = globalThis.MC || (globalThis.MC = {});
   MC.pumpMatch = () => { if (session && session.net) pump(30); };
   MC.startMatch = startMatch;
   MC.leaveMatch = () => { MC.Net.close(); end(); };
-  MC.takeOver = () => {
+  // Online: hand a departed player's army to the computer (same turn on every machine).
+  MC.takeOver = (pid) => {
+    if (!session || session.game.players[pid].isAI) return;
+    session.game.players[pid].isAI = true;
+    session.ais.push(MC.AI.create(session.game, pid, 'normal'));
+  };
+  // The host vanished: carry on alone against the computer.
+  MC.goSolo = () => {
     if (!session || !session.net) return;
-    const other = 1 - session.localId;
-    session.ais.push(MC.AI.create(session.game, other, 'normal'));
-    session.game.players[other].isAI = true;
+    for (const p of session.game.players) if (p.id !== session.localId) MC.takeOver(p.id);
     session.game.net = session.net = null;
   };
 
@@ -70,7 +75,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
           const done = pump(Math.min(8, due));
           session.acc = Math.min(session.acc - done * MC.DT, MC.DT * 4);
           session.stalled = done || !due ? 0 : session.stalled + dt;
-          if (!net.broken) MC.Net.banner(session.stalled > 1.5 ? 'Waiting for your friend…' : '');
+          if (!net.broken) MC.Net.status(session.stalled > 1.5 ? 'Waiting for the other players…' : '');
         } else {
           let n = 0;
           while (session.acc >= MC.DT && n++ < 8) {
