@@ -241,6 +241,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
   }
 
   /* ---------- lobby, history, ranking ---------- */
+  const LABELS = { ffa: 'Free for all', teams: 'Two teams', coop: 'Co-op', meadow: 'Lowlands', snow: 'Frozen', desert: 'Desert', islands: 'Islands' };
+  const label = (id) => LABELS[id] || id;
   async function home() {
     const ui = frame(profile ? profile.username : 'Online command', 'tundrak', 'Signed in');
     if (profile) {
@@ -275,7 +277,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (!data.length) node('p', list, 'No open games right now. Host one!', 'net-nation');
         for (const r of data) {
           const row = node('div', list, undefined, 'online-row');
-          node('span', row, r.username + ' (' + r.rating + ') · ' + r.mode + ' · ' + r.theme + ' · ' + r.players + '/8');
+          node('span', row, r.username + ' (' + r.rating + ') · ' + label(r.mode) + ' · ' + label(r.theme) + ' · ' + r.players + '/8');
           button(row, 'Join', () => { closePanel(); MC.Net.join(r.peer_id); }).disabled = r.players >= 8;
         }
       };
@@ -293,7 +295,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const row = node('div', list, undefined, 'online-row');
         const outcome = g.result ? (g.result === 'win' ? 'WIN' : 'LOSS') : g.matches.status === 'open' ? 'Pending' : 'Not rated';
         const change = g.rating_after === null ? '' : (g.rating_after >= g.rating_before ? ' +' : ' ') + (g.rating_after - g.rating_before);
-        node('span', row, new Date(g.matches.created_at).toLocaleString() + ' · ' + g.matches.mode + ' · ' + (MC.NATIONS[g.nation] ? MC.NATIONS[g.nation].name : ''));
+        node('span', row, new Date(g.matches.created_at).toLocaleString() + ' · ' + label(g.matches.mode) + ' · ' + (MC.NATIONS[g.nation] ? MC.NATIONS[g.nation].name : ''));
         node('b', row, outcome + change);
       }
     } else {

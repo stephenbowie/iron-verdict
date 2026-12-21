@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚔️ IRON VERDICT ⚔️
+# ⚔️ HENRY'S WRATH ⚔️
 
 ### Total war. No quarter.
 
@@ -10,7 +10,7 @@
 
 No download. No account. No mercy.
 
-![Iron Verdict title screen](docs/title.png)
+![Henry's Wrath title screen](docs/title.png)
 
 </div>
 
@@ -144,6 +144,6 @@ Every push to `main` publishes the game automatically.
 
 <div align="center">
 
-### *The verdict is iron. Appeal it with tanks.*
+### *Wrath spares no one. Answer it with tanks.*
 
 </div>

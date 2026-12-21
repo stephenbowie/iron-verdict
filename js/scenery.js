@@ -60,6 +60,71 @@ var MC = globalThis.MC || (globalThis.MC = {});
     return { node: s, name: RANKS[i][1] };
   }
 
+  /* ---------- wordmark ---------- */
+  // HENRY'S WRATH in our own blade-cut letters (no font). Each glyph is [advance width, outline] on a 100-unit cap height.
+  const GLYPHS = {
+    H: [64, 'M0 6L22 0V40H42V6L64 0 60 14V88L64 100 42 94V58H22V94L0 100 4 88V14Z'],
+    E: [56, 'M0 6L56 0 50 24 44 17 22 18V40H38L46 33V66L38 59H22V82L44 81 52 72 56 100 0 94 4 86V14Z'],
+    N: [66, 'M0 6L22 0 44 48V12L40 5 66 0 62 13V100L44 95 22 50V88L28 96 0 100 4 88V14Z'],
+    R: [66, 'M0 6L46 0 62 16V44L49 55 66 100 42 92 30 61H23V88L29 96 0 100 4 88V14ZM23 18V43H37L42 38V23L37 18Z'],
+    Y: [66, 'M0 0L25 6 33 31 41 6 66 0 58 15 44 56V88L48 95 33 100 22 89V56L8 15Z'],
+    "'": [20, 'M3 0L20 3 7 36 5 21 0 16Z'],
+    S: [56, 'M56 0L52 30 43 19 24 18 20 23V32L54 49 56 57V84L43 96 14 94 0 100 4 68 13 81 32 82 36 77V68L3 51 1 44V17L14 4 42 6Z'],
+    W: [96, 'M0 0L23 6 30 62 40 20 48 6 56 20 66 62 73 6 96 0 89 15 79 100 62 93 48 44 34 93 17 100 7 15Z'],
+    A: [68, 'M34 0L50 13 63 86 68 100 45 94 42 75H26L23 94 0 100 5 86 18 13ZM34 26L29 57H39Z'],
+    T: [60, 'M0 4L60 0 57 34 49 20H41V84L47 92 30 100 18 91 19 84V20H11L3 34Z'],
+  };
+  let marks = 0;
+  function row(word, gap) {
+    let x = 0, out = '';
+    for (const ch of word) {
+      out += '<path transform="translate(' + x + ' 0)" d="' + GLYPHS[ch][1] + '"/>';
+      x += GLYPHS[ch][0] + gap;
+    }
+    return [out, x - gap];
+  }
+  function wordmark(parent, cls) {
+    const u = 'wm' + (++marks);
+    const [top, topW] = row("HENRY'S", 34), [low, lowW] = row('WRATH', 9);
+    const W = 460, a = W / topW, b = W / lowW, topH = 100 * a, lowY = topH + 13, H = lowY + 100 * b;
+    const T = 'scale(' + a.toFixed(4) + ')', L = 'translate(0 ' + lowY.toFixed(1) + ') scale(' + b.toFixed(4) + ')';
+    const grad = (id, stops, y2) => '<linearGradient id="' + u + id + '" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="' + (y2 || 100) + '">' +
+      stops.map(([o, c, al]) => '<stop offset="' + o + '" stop-color="' + c + '"' + (al === undefined ? '' : ' stop-opacity="' + al + '"') + '/>').join('') + '</linearGradient>';
+    // chips and pitting in the red steel, the same every time
+    const R = rng(1918);
+    let grit = '';
+    for (let i = 0; i < 150; i++) {
+      const x = R() * lowW, y = R() * 100, r = 0.4 + R() * R() * 2.6;
+      grit += '<path fill="' + (R() < 0.75 ? '#1c0000' : '#ffc9a0') + '" opacity="' + (0.25 + R() * 0.45).toFixed(2) + '" d="M' + x.toFixed(1) + ' ' + y.toFixed(1) + 'l' + (r * 2.4).toFixed(1) + ' ' + (-r * 0.5).toFixed(1) + ' ' + (-r).toFixed(1) + ' ' + (r * 1.4).toFixed(1) + 'z"/>';
+    }
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '-6 -6 ' + (W + 14) + ' ' + (H + 18).toFixed(1));
+    s.setAttribute('class', 'wordmark' + (cls ? ' ' + cls : ''));
+    s.setAttribute('role', 'img');
+    s.setAttribute('aria-label', "Henry's Wrath");
+    // The markup is fixed text from this file.
+    s.innerHTML = '<defs>' +
+      grad('s', [[0, '#ffffff'], [0.34, '#cfd8de'], [0.52, '#56616a'], [0.56, '#eef3f6'], [1, '#6d7981']]) +
+      grad('r', [[0, '#ffb37e'], [0.2, '#f4512a'], [0.5, '#a5130a'], [0.54, '#e63618'], [0.82, '#7e0b04'], [1, '#3b0201']]) +
+      grad('h', [[0, '#fff1dc', 0.95], [0.45, '#ffb080', 0.25], [1, '#ff5a20', 0.75]]) +
+      '<linearGradient id="' + u + 'g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>' +
+      '<clipPath id="' + u + 'c"><g transform="' + L + '">' + low.replace(/<path /g, '<path clip-rule="evenodd" ') + '</g></clipPath>' +
+      // the claw stroke: it cuts clean through the lower word
+      '<mask id="' + u + 'm" maskUnits="userSpaceOnUse" x="-10" y="-10" width="' + (W + 20) + '" height="' + (H + 30).toFixed(1) + '"><rect x="-10" y="-10" width="' + (W + 20) + '" height="' + (H + 30).toFixed(1) + '" fill="#fff"/>' +
+      '<path fill="#000" d="M-8 ' + (H - 24) + 'L' + (W * 0.55) + ' ' + (lowY + (H - lowY) * 0.46) + ' ' + (W + 8) + ' ' + (lowY + 10) + ' ' + (W * 0.56) + ' ' + (lowY + (H - lowY) * 0.55) + 'Z"/></mask></defs>' +
+      // steel line
+      '<g transform="' + T + '"><g transform="translate(3 7)" fill="#05070a">' + top + '</g>' +
+      '<g fill="url(#' + u + 's)" stroke="#05070a" stroke-width="5" paint-order="stroke" fill-rule="evenodd">' + top + '</g></g>' +
+      // blood-red forged line
+      '<g mask="url(#' + u + 'm)"><g transform="' + L + '" fill-rule="evenodd"><g fill="#2a0100" stroke="#050000" stroke-width="7" stroke-linejoin="round" transform="translate(2.5 6)">' + low + '</g>' +
+      '<g fill="url(#' + u + 'r)" stroke="#0b0101" stroke-width="5" paint-order="stroke">' + low + '</g></g>' +
+      '<g clip-path="url(#' + u + 'c)"><g transform="' + L + '">' + grit + '<g fill="none" stroke="url(#' + u + 'h)" stroke-width="2.6">' + low + '</g></g></g></g>' +
+      '<path class="wm-slash" fill="#ffd9a8" d="M' + (W * 0.04) + ' ' + (H - 30) + 'L' + (W * 0.555) + ' ' + (lowY + (H - lowY) * 0.5) + ' ' + (W * 0.95) + ' ' + (lowY + 17) + ' ' + (W * 0.558) + ' ' + (lowY + (H - lowY) * 0.515) + 'Z"/>' +
+      '<g clip-path="url(#' + u + 'c)"><rect class="wm-sheen" x="-130" y="' + lowY + '" width="90" height="' + (H - lowY) + '" fill="url(#' + u + 'g)"/></g>';
+    if (parent) parent.appendChild(s);
+    return s;
+  }
+
   /* ---------- scenes ---------- */
   const TURN = -Math.PI / 2; // models face +x; this turns them to the camera
   // Who stands where. The first item is the one the camera frames.
@@ -68,7 +133,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const tank = em ? 'e_tank' : 'm_tank', heavy = em ? 'e_apoc' : 'm_prismtank', gun = em ? 'e_infantry' : 'm_infantry';
     const air = em ? 'e_zeppelin' : n.unit === 'u_petrel' ? 'm_eagle' : 'u_petrel';
     const c = color || (em ? '#e8352e' : '#2f8fff');
-    const at = (id, x, y, z, turn, s, extra) => Object.assign({ id, x, y, z, yaw: TURN + turn, s, color: c }, extra);
+    const at = (id, x, y, z, turn, s, extra) => Object.assign({ id, x, y, z, yaw: TURN + turn, s, color: c, nation: nationId }, extra);
     if (mode === 'defeat') {
       const fallen = { char: 0.85 };
       return [
@@ -220,7 +285,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const x = w * fit.xAt + it.x * unit * 0.95 * depth, y = h * (fit.footAt - (1 - depth) * 0.45);
       const c = document.createElement('canvas');
       c.width = c.height = Math.max(32, Math.round(size));
-      try { MC.Art.icon(it.id, c.getContext('2d'), c.width, it.color); } catch (e) { continue; }
+      try { MC.Art.icon(it.id, c.getContext('2d'), c.width, it.color, it.nation); } catch (e) { continue; }
       g.drawImage(c, x - size / 2, y - size * 0.82, size, size);
     }
   }
@@ -266,7 +331,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   }
 
   // A framed single model for buttons and cards.
-  function portrait(parent, type, size, color, cls) {
+  function portrait(parent, type, size, color, cls, nation) {
     const c = document.createElement('canvas');
     if (cls) c.className = cls;
     c.setAttribute('aria-hidden', 'true');
@@ -276,7 +341,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       c.width = c.height = Math.round(size * k);
       const ctx = c.getContext('2d');
       ctx.setTransform(k, 0, 0, k, 0, 0);
-      try { MC.Art.icon(type, ctx, size, color); } catch (e) { console.warn('icon', type, e); }
+      try { MC.Art.icon(type, ctx, size, color, nation); } catch (e) { console.warn('icon', type, e); }
     };
     draw();
     if (MC.Art && MC.Art.ready) MC.Art.ready(draw);
@@ -311,5 +376,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     return { root, box, set };
   }
 
-  MC.Scenery = { mount, portrait, emblem, rank, render, screen, accentOf, factionOf };
+  // Pictures painted before the model textures arrived are painted again.
+  if (MC.Art && MC.Art.ready) MC.Art.ready(() => { cache.clear(); repaint(); });
+
+  MC.Scenery = { mount, portrait, emblem, rank, render, screen, wordmark, accentOf, factionOf };
 })();

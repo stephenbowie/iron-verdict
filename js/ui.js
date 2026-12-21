@@ -13,7 +13,6 @@ var MC = globalThis.MC || (globalThis.MC = {});
     radar: 'M12 12l7-7M21 12a9 9 0 1 1-9-9M16.500 12A4.500 4.500 0 1 1 12 7.500M12 12h.01',
     target: 'M12 5a7 7 0 1 0 .01 0zM12 2v6M12 16v6M2 12h6M16 12h6', link: 'M9 15l6-6M10 6l2-2a5 5 0 0 1 7 7l-2 2M14 18l-2 2a5 5 0 0 1-7-7l2-2',
     book: 'M12 6c-2-2-5-2-9-1v14c4-1 7-1 9 1 2-2 5-2 9-1V5c-4-1-7-1-9 1zM12 6v14',
-    emblem: 'M12 1.500l9 4v6.500c0 5-4 8.500-9 10.500-5-2-9-5.500-9-10.500V5.500zM12 6l1.700 3.600 3.900.500-2.900 2.700.800 3.900-3.500-2-3.500 2 .800-3.900-2.900-2.700 3.900-.500z',
   };
   function svg(name, parent) {
     const ns = 'http://www.w3.org/2000/svg';
@@ -52,13 +51,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
     try { A[fn](...args); } catch (e) { console.warn('audio', fn, e); }
   }
   function sfx(name, o) { audio('sfx', name, o); }
-  function icon(canvas, type, size, color) {
+  function icon(canvas, type, size, color, nation) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = canvas.height = Math.round(size * dpr);
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     try {
-      if (MC.Art && MC.Art.icon) { MC.Art.icon(type, ctx, size, color); return; }
+      if (MC.Art && MC.Art.icon) { MC.Art.icon(type, ctx, size, color, nation); return; }
     } catch (e) { console.warn('icon', type, e); }
     ctx.fillStyle = color || '#8ab';
     ctx.beginPath(); ctx.arc(size / 2, size / 2, size * 0.32, 0, 7); ctx.fill();
@@ -300,10 +299,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     if (introSeen) return;
     introSeen = true;
     const box = el('div', 'intro', screen);
-    box.appendChild(Art().emblem('ember', 'intro-mark'));
-    const logo = el('div', 'logo', box);
-    el('span', null, logo, 'IRON');
-    el('span', null, logo, 'VERDICT');
+    Art().wordmark(box, 'intro-logo');
     el('p', null, box, 'Total war. No quarter.');
     const end = () => box.remove();
     box.addEventListener('pointerdown', end);
@@ -323,10 +319,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
     const rail = el('div', 'title-rail', screen);
     const brand = el('div', 'brand', rail);
-    svg('emblem', brand).classList.add('emblem');
-    const logo = el('h1', 'logo', brand);
-    el('span', null, logo, 'IRON');
-    el('span', null, logo, 'VERDICT');
+    Art().wordmark(el('h1', 'brand-mark', brand));
     el('p', 'tagline', brand, 'Total war. No quarter.');
     const actions = el('nav', 'menu-actions', rail);
     const action = (cls, type, color, label, sub, fn) => {
@@ -343,7 +336,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     action('', 'c_sahra', '#f5b301', 'How to play', 'The field manual', () => { wake(); showHelp(screen); });
     const nations = el('div', 'title-nations', rail);
     for (const n of Object.values(MC.NATIONS)) { const e = Art().emblem(n.id); nations.appendChild(e); }
-    el('p', 'title-caption', screen, screen.classList.contains('live') ? 'Live engagement · Skarn Highlands against Varkos' : 'Eight nations. One verdict.');
+    el('p', 'title-caption', screen, screen.classList.contains('live') ? 'Live engagement · Skarn Highlands against Varkos' : 'Eight nations. One wrath.');
     intro(screen);
 
     function wake() { audio('init'); applyAudio(); audio('music', true); }
@@ -522,6 +515,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const ui = { view, paused: false, speed: settings.speed, update, destroy };
     applyAudio();
     audio('music', true);
+    // tells the sound engine which army this is, so its music and announcer start with the match
+    audio('handle', { type: 'matchStart' }, game, playerId, renderer.camera);
 
     const listeners = [];
     function on(target, type, fn, opts) { target.addEventListener(type, fn, opts); listeners.push([target, type, fn, opts]); }
@@ -545,6 +540,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const hud = el('div', 'hud', host);
     const side = el('aside', 'sidebar', hud);
     const myNation = MC.NATIONS[me.nation];
+    hud.dataset.faction = myNation ? myNation.faction : me.faction;   // css/armies.css skins the HUD by army
+    hud.dataset.nation = me.nation || '';
     if (myNation) {
       const plate = el('div', 'side-id', side);
       plate.style.setProperty('--tint', Art().accentOf(me.nation));
@@ -637,9 +634,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (e.dead || e.hidden || e.kind !== 'unit' || !canSee(e)) continue;
         const s = renderer.worldToScreen(e.x, e.y);
         const flying = e.def.move === 'air' ? (e.altitude === undefined ? 1 : e.altitude) : 0;
-        const dx = px - s.x, dy = py - (s.y - t * (0.2 + flying * 0.8));
+        const man = e.def.cat === 'infantry'; // people stand tall: accept clicks from boots to helmet
+        const lift = s.y - t * (0.2 + flying * 0.8), dx = px - s.x;
+        const dy = man ? py - Math.max(s.y - t * (0.75 + flying * 0.8), Math.min(lift + t * 0.05, py)) : py - lift;
         const d = Math.hypot(dx, dy) - (flying ? 1 : 0);
-        if (d < Math.max(10, t * ((e.def.radius || 0.3) + 0.2)) && d < bd) { bd = d; best = e; }
+        if (d < Math.max(10, t * (man ? 0.36 : (e.def.radius || 0.3) + 0.2)) && d < bd) { bd = d; best = e; }
       }
       if (best) return best;
       const w = renderer.screenToWorld(px, py);
@@ -746,7 +745,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         champBox.innerHTML = '';
         champBox.style.display = '';
         const face = btn('champ-face', champBox, undefined, focusChampion);
-        icon(el('canvas', null, face), c.type, 60, me.color);
+        icon(el('canvas', null, face), c.type, 60, me.color, me.nation);
         const level = el('b', 'champ-level', face), down = el('span', 'champ-down', face);
         const info = el('div', 'champ-info', champBox);
         el('b', 'champ-name', info, def.name);
@@ -1200,7 +1199,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const b = el('button', 'item', grid);
         b.type = 'button';
         const art = el('canvas', 'item-art', b);
-        icon(art, type, 64, me.color);
+        icon(art, type, 64, me.color, me.nation);
         const shade = el('div', 'item-shade', b);
         const status = el('div', 'item-status', b);
         const count = el('div', 'item-count', b);
@@ -1363,7 +1362,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (list.length === 1) {
           const e = list[0], owner = game.players[e.owner];
           const art = el('canvas', 'sel-art', top);
-          icon(art, e.type, 56, owner ? owner.color : '#c8c2d6');
+          icon(art, e.type, 56, owner ? owner.color : '#c8c2d6', owner ? owner.nation : '');
           const info = el('div', 'sel-info', top);
           el('b', null, info, e.def.name);
           if (owner && e.owner !== playerId) el('small', null, info, owner.name).style.color = owner.color;
@@ -1377,7 +1376,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
               select(selection().filter((e) => (ev.shiftKey ? e.type !== type : e.type === type)));
             });
             const art = el('canvas', 'chip-art', chip);
-            icon(art, type, 40, me.color);
+            icon(art, type, 40, me.color, me.nation);
             el('span', null, chip, '×' + n);
             chip.title = MC.DEFS[type].name + ' (Shift-click to drop)';
           }
@@ -1551,6 +1550,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const scale = Math.max(200, me.powerMade, me.powerUsed) * 1.1;
         powerFill.style.width = (me.powerMade / scale * 100) + '%';
         powerMark.style.left = (me.powerUsed / scale * 100) + '%';
+        powerMark.style.display = me.powerUsed ? '' : 'none';
+        powerFill.style.display = me.powerMade ? '' : 'none';
         setClass(powerBox, 'low', me.lowPower);
         setClass(powerBox, 'tight', !me.lowPower && me.powerMade - me.powerUsed < 50);
         setText(powerText, `POWER  ${me.powerUsed} / ${me.powerMade}`);

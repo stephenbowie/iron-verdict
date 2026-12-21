@@ -8,6 +8,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
   let voices = 0;
   const lastPlayed = {}, lastSaid = {};
   let lastSpeech = 0, voice = null, cam = null;
+  // who the local player is, learned from the game handed to handle()
+  let curGame = null, side = null, nationId = null;
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const nowMs = () => Date.now();
@@ -236,24 +238,104 @@ var MC = globalThis.MC || (globalThis.MC = {});
     heavyCannon: 'shot_heavy', twinCannon: 'shot_heavy', bigTurret: 'shot_heavy', deckGun: 'shot_heavy',
   };
 
-  // opts: {x (world tile), y, pan, vol}
+  // ---------- faction voices ----------
+  // Inharmonic struck-metal partials (Dominion).
+  function clank(o, f, vol, delay, dur) {
+    [1, 1.47, 2.09, 2.83].forEach((m, i) => tone(o, { f: f * m, dur: (dur || 0.2) * (1 - i * 0.15), vol: vol * (1 - i * 0.18), delay, type: 'square', lp: 4200, attack: 0.002 }));
+    noise(o, { f: f * 4, ft: 'bandpass', q: 7, dur: 0.035, vol: vol * 2, delay });
+  }
+  // A pure data chirp (Vanguard).
+  function blip(o, f, f2, vol, delay, dur, type) {
+    tone(o, { f, f2, dur: dur || 0.07, vol, delay, type: type || 'sine', attack: 0.003 });
+    tone(o, { f: f * 2, f2: f2 && f2 * 2, dur: (dur || 0.07) * 0.7, vol: vol * 0.3, delay, attack: 0.003 });
+  }
+  // Coil-gun round: a tight click, a falling pulse and a little air.
+  function pulse(o, j, weight, delay) {
+    tone(o, { f: (2300 - weight * 1100) * j, f2: (240 - weight * 120) * j, dur: 0.07 + weight * 0.16, vol: 0.15 + weight * 0.08, delay, type: 'square', lp: 5000 });
+    tone(o, { f: (520 - weight * 250) * j, f2: 60, dur: 0.06 + weight * 0.2, vol: 0.2 + weight * 0.2, delay });
+    noise(o, { f: 6000 - weight * 2500, ft: 'highpass', dur: 0.025 + weight * 0.04, vol: 0.2, delay });
+  }
+  // Powder round with a slamming breech.
+  function slug(o, j, weight, delay) {
+    gun(o, j * 0.72, weight, delay);
+    noise(o, { f: 520 * j, f2: 70, dur: 0.1 + weight * 0.25, vol: 0.25 + weight * 0.15, delay });
+    clank(o, (430 - weight * 180) * j, 0.035 + weight * 0.02, delay + 0.035 + weight * 0.05, 0.09 + weight * 0.14);
+  }
+  // Diesel firing strokes.
+  function diesel(o, j, n, delay, vol) {
+    for (let i = 0; i < n; i++) {
+      const d = delay + i * (0.052 - i * 0.003);
+      tone(o, { f: (62 + i * 4) * j, f2: 38, dur: 0.06, vol, delay: d, type: 'sawtooth', lp: 520 });
+      noise(o, { f: 380 * j, f2: 120, dur: 0.045, vol: vol * 0.7, delay: d });
+    }
+  }
+  const FX = {
+    meadow: {
+      click: [30, 0.08, (o) => blip(o, 1760, 2200, 0.11, 0, 0.035)],
+      select: [60, 0.25, (o, j) => { blip(o, 880 * j, 0, 0.11, 0, 0.05); blip(o, 1320 * j, 0, 0.11, 0.06, 0.08); tone(o, { f: 180 * j, f2: 320 * j, dur: 0.18, vol: 0.07, attack: 0.05, type: 'triangle' }); }],
+      move: [80, 0.45, (o, j) => { tone(o, { f: 240 * j, f2: 760 * j, dur: 0.36, vol: 0.08, attack: 0.1, type: 'triangle' }); noise(o, { f: 1200, f2: 4200, ft: 'bandpass', q: 3, dur: 0.32, vol: 0.09, attack: 0.1 }); blip(o, 1047 * j, 0, 0.09, 0.05, 0.05); blip(o, 1568 * j, 0, 0.09, 0.12, 0.07); }],
+      deny: [150, 0.3, (o) => { blip(o, 370, 0, 0.16, 0, 0.09, 'square'); blip(o, 277, 0, 0.16, 0.12, 0.13, 'square'); }],
+      place: [100, 0.7, (o) => { tone(o, { f: 160, f2: 45, dur: 0.25, vol: 0.4 }); tone(o, { f: 300, f2: 1500, dur: 0.3, vol: 0.07, attack: 0.1 }); [1047, 1568, 2093].forEach((f, i) => blip(o, f, 0, 0.06, 0.2 + i * 0.05, 0.3)); }],
+      ready: [300, 0.7, (o) => [659, 988, 1319].forEach((f, i) => blip(o, f, 0, 0.13, i * 0.09, i === 2 ? 0.35 : 0.12))],
+      cash: [90, 0.2, (o) => { blip(o, 2093, 0, 0.08, 0, 0.04); blip(o, 2637, 0, 0.08, 0.045, 0.09); }],
+      alert: [2500, 1.4, (o) => { for (let i = 0; i < 6; i++) blip(o, i % 2 ? 880 : 1175, 0, 0.12, i * 0.18, 0.11, 'triangle'); }],
+      siren: [5000, 4, (o) => { for (let i = 0; i < 4; i++) { tone(o, { f: 520, f2: 1240, dur: 0.6, vol: 0.13, attack: 0.05, delay: i * 0.85, type: 'triangle' }); tone(o, { f: 524, f2: 1250, dur: 0.6, vol: 0.05, attack: 0.05, delay: i * 0.85, type: 'square', lp: 2600 }); } }],
+      levelup: [300, 0.9, (o) => [659, 784, 988, 1319, 1568].forEach((f, i) => blip(o, f, 0, 0.1, i * 0.07, 0.25))],
+      ability: [200, 1, (o, j) => { noise(o, { f: 800, f2: 7000, ft: 'bandpass', q: 4, dur: 0.45, vol: 0.22, attack: 0.12 }); [523, 784, 1175].forEach((f, i) => tone(o, { f: f * j, f2: f * j * 1.5, dur: 0.55, vol: 0.07, delay: i * 0.06, type: 'triangle', vib: 18 })); }],
+      shot_bullet: [55, 0.15, (o, j) => pulse(o, j, 0.1, 0)],
+      shot_mg: [70, 0.3, (o, j) => [0, 0.05, 0.1].forEach((d) => pulse(o, j * (0.96 + Math.random() * 0.08), 0.08, d))],
+      shot_tracer: [200, 0.7, (o, j) => { pulse(o, j, 0.7, 0); tone(o, { f: 4200 * j, f2: 600, dur: 0.4, vol: 0.09, delay: 0.02 }); }],
+      shot_flak: [80, 0.25, (o, j) => pulse(o, j * 1.1, 0.4, 0)],
+      shot_shell: [90, 0.5, (o, j) => { pulse(o, j, 0.85, 0); tone(o, { f: 140 * j, f2: 34, dur: 0.3, vol: 0.4 }); noise(o, { f: 4800, f2: 500, ft: 'bandpass', q: 2, dur: 0.22, vol: 0.14 }); }],
+      shot_heavy: [110, 0.8, (o, j) => { pulse(o, j * 0.85, 1, 0); tone(o, { f: 1500 * j, f2: 80, dur: 0.3, vol: 0.14, type: 'sawtooth', lp: 3800 }); tone(o, { f: 90 * j, f2: 26, dur: 0.55, vol: 0.5 }); noise(o, { f: 2200, f2: 90, dur: 0.45, vol: 0.3 }); }],
+      shot_rocket: [100, 0.5, (o, j) => { noise(o, { f: 1400, f2: 6500 * j, ft: 'bandpass', q: 2.5, dur: 0.36, vol: 0.24, attack: 0.04 }); tone(o, { f: 500 * j, f2: 1500, dur: 0.3, vol: 0.06, attack: 0.05 }); blip(o, 1800, 900, 0.07, 0, 0.05); }],
+      shot_missile: [160, 1.1, (o, j) => { blip(o, 1400, 1400, 0.08, 0, 0.05); blip(o, 1900, 1900, 0.08, 0.08, 0.05); noise(o, { f: 600, f2: 5200 * j, ft: 'bandpass', q: 1.6, dur: 0.85, vol: 0.34, attack: 0.15, delay: 0.1 }); tone(o, { f: 220, f2: 880, dur: 0.75, vol: 0.09, delay: 0.1, type: 'triangle' }); }],
+    },
+    ember: {
+      click: [30, 0.1, (o) => { clank(o, 320, 0.05, 0, 0.06); tone(o, { f: 130, f2: 60, dur: 0.05, vol: 0.22, type: 'square', lp: 700 }); }],
+      select: [60, 0.3, (o, j) => { clank(o, 240 * j, 0.055, 0, 0.14); diesel(o, j, 3, 0.05, 0.16); }],
+      move: [80, 0.55, (o, j) => { diesel(o, j, 7, 0, 0.2); tone(o, { f: 55 * j, f2: 105 * j, dur: 0.4, vol: 0.14, attack: 0.12, type: 'sawtooth', lp: 420 }); clank(o, 190 * j, 0.035, 0.3, 0.12); }],
+      deny: [150, 0.35, (o) => { clank(o, 140, 0.08, 0, 0.14); clank(o, 118, 0.09, 0.13, 0.2); }],
+      place: [100, 0.8, (o) => { tone(o, { f: 85, f2: 28, dur: 0.5, vol: 0.65 }); noise(o, { f: 900, f2: 80, dur: 0.4, vol: 0.34 }); clank(o, 262, 0.06, 0.03, 0.45); clank(o, 196, 0.05, 0.22, 0.4); noise(o, { f: 3500, ft: 'highpass', dur: 0.3, vol: 0.09, delay: 0.3, attack: 0.05 }); }],
+      ready: [300, 0.8, (o) => { clank(o, 392, 0.06, 0, 0.3); clank(o, 523, 0.06, 0.16, 0.45); [98, 147].forEach((f) => tone(o, { f, dur: 0.4, vol: 0.14, delay: 0.16, attack: 0.04, type: 'sawtooth', lp: 900 })); }],
+      cash: [90, 0.25, (o) => { clank(o, 880, 0.035, 0, 0.07); clank(o, 1175, 0.03, 0.05, 0.12); }],
+      alert: [2500, 1.6, (o) => { [0, 0.55, 1.1].forEach((d) => { [185, 196].forEach((f) => tone(o, { f, dur: 0.36, vol: 0.17, delay: d, attack: 0.02, type: 'sawtooth', lp: 1300 })); clank(o, 300, 0.035, d, 0.15); }); }],
+      siren: [5000, 4, (o) => { siren(o, 3, 1.3, 0.11); [0, 1.3, 2.6].forEach((d) => { tone(o, { f: 98, dur: 1, vol: 0.18, delay: d, attack: 0.1, type: 'sawtooth', lp: 600 }); clank(o, 160, 0.05, d, 0.4); }); }],
+      levelup: [300, 1, (o) => [196, 262, 294, 392].forEach((f, i) => { clank(o, f, 0.045, i * 0.12, 0.3); tone(o, { f: f / 2, dur: 0.22, vol: 0.14, delay: i * 0.12, type: 'sawtooth', lp: 1000 }); })],
+      ability: [200, 1, (o, j) => { noise(o, { f: 120, f2: 1100 * j, ft: 'bandpass', q: 1.5, dur: 0.5, vol: 0.35, attack: 0.15 }); [73, 110, 147].forEach((f) => tone(o, { f: f * j, dur: 0.65, vol: 0.13, attack: 0.08, type: 'sawtooth', lp: 1100 })); clank(o, 220, 0.05, 0.4, 0.4); }],
+      shot_bullet: [55, 0.2, (o, j) => slug(o, j, 0.15, 0)],
+      shot_mg: [70, 0.4, (o, j) => [0, 0.085, 0.17].forEach((d) => slug(o, j * (0.93 + Math.random() * 0.14), 0.2, d))],
+      shot_tracer: [200, 0.7, (o, j) => { slug(o, j, 0.9, 0); noise(o, { f: 2200, f2: 180, ft: 'bandpass', dur: 0.5, vol: 0.22, delay: 0.04 }); }],
+      shot_flak: [80, 0.35, (o, j) => { slug(o, j, 0.6, 0); noise(o, { f: 1700 * j, ft: 'bandpass', q: 3, dur: 0.08, vol: 0.2, delay: 0.1 }); }],
+      shot_shell: [90, 0.6, (o, j) => { slug(o, j, 1, 0); tone(o, { f: 75 * j, f2: 26, dur: 0.42, vol: 0.55 }); }],
+      shot_heavy: [110, 0.9, (o, j) => { blast(o, j * 1.05, 0, 0.65); clank(o, 170 * j, 0.05, 0.14, 0.35); }],
+      shot_rocket: [100, 0.6, (o, j) => { noise(o, { f: 250, f2: 1300 * j, ft: 'bandpass', q: 1, dur: 0.5, vol: 0.36, attack: 0.02 }); noise(o, { f: 450, f2: 90, dur: 0.35, vol: 0.28 }); clank(o, 260 * j, 0.03, 0, 0.08); }],
+      shot_missile: [160, 1.2, (o, j) => { clank(o, 150, 0.06, 0, 0.2); noise(o, { f: 120, f2: 1100 * j, ft: 'bandpass', q: 0.9, dur: 1, vol: 0.45, attack: 0.15, delay: 0.08 }); tone(o, { f: 42, f2: 95, dur: 0.85, vol: 0.36, delay: 0.08, type: 'sawtooth', lp: 400 }); }],
+    },
+  };
+
+  // opts: {x (world tile), y, pan, vol, faction}
   function sfx(name, opts) {
     if (!ctx || muted) return;
-    let def = SFX[name];
-    if (!def && name && name.indexOf('shot_') === 0) def = SFX.shot_bullet;
-    if (!def) return;
     opts = opts || {};
+    const fac = opts.faction || side;
+    const set = FX[fac] || {};
+    let def = set[name] || SFX[name];
+    if (!def && name && name.indexOf('shot_') === 0) def = set.shot_bullet || SFX.shot_bullet;
+    if (!def) return;
+    // each faction's version of a sound throttles on its own
+    const key = set[name] ? fac + ':' + name : name;
     let vol = opts.vol != null ? opts.vol : 1;
     let pan = opts.pan || 0;
     if (opts.x != null && cam && opts.pan == null) pan = (opts.x - cam.x) / 16;
     if (vol < 0.03) return;
     const t = nowMs();
-    if (t - (lastPlayed[name] || 0) < def[0]) return;
+    if (t - (lastPlayed[key] || 0) < def[0]) return;
     // UI and warning sounds are never dropped for polyphony.
     const world = name.indexOf('shot_') === 0 || name.indexOf('die_') === 0;
     if (world && voices >= MAX_VOICES) return;
     if (name.indexOf('boom') === 0 && name !== 'boom_huge' && voices >= MAX_VOICES + 8) return;
-    lastPlayed[name] = t;
+    lastPlayed[key] = t;
     const out = ctx.createGain();
     out.gain.value = vol;
     let tail = out;
@@ -266,6 +348,70 @@ var MC = globalThis.MC || (globalThis.MC = {});
     voices++;
     setTimeout(() => { voices--; out.disconnect(); if (tail !== out) tail.disconnect(); }, (def[1] + 0.2) * 1000);
     def[2](out, 0.93 + Math.random() * 0.14);
+  }
+
+  // ---------- nation flavour ----------
+  // sting: semitones above root, one per beat (null rests)
+  const FLAVOUR = {
+    skarn: { pitch: 0.95, rate: 1, root: 57, type: 'triangle', beat: 0.14, sting: [0, 7, 12, null, 10, 7, 12],
+      hello: 'The high ground is ours.', build: 'Works raised. Choose the ground.', infantry: 'Clansman mustered.', vehicle: 'Walker on its feet.', air: 'Wings over the crags.', naval: 'Hull in the loch.', attack: 'They are climbing to our walls.', win: 'The hills stand. Victory.', lose: 'The high ground is lost.' },
+    caldera: { pitch: 0.8, rate: 1.04, root: 50, type: 'sawtooth', beat: 0.11, sting: [0, 3, 7, 12, 15, null, 19],
+      hello: 'Fires lit, Republic.', build: 'Cast and cooled. Ready to set.', infantry: 'Citizen under arms.', vehicle: 'Fresh from the crucible.', air: 'Aircraft fuelled and burning.', naval: 'Steam up. Vessel away.', attack: 'The foundry is under fire.', win: 'The Republic burns bright. Victory.', lose: 'Our fires have gone out.' },
+    norvale: { pitch: 1.1, rate: 1.06, root: 62, type: 'sine', beat: 0.12, sting: [0, 4, 7, 11, null, 7, 14],
+      hello: 'Union systems green.', build: 'Fabrication complete. Awaiting placement.', infantry: 'Specialist certified.', vehicle: 'Unit off the line.', air: 'Airframe certified.', naval: 'Keel wet. Vessel commissioned.', attack: 'Perimeter breach detected.', win: 'All objectives met. Victory.', lose: 'Critical failure. The Union falls.' },
+    meridian: { pitch: 1.2, rate: 1.1, root: 65, type: 'square', beat: 0.1, sting: [0, 2, 4, 9, 7, null, 12, 16],
+      hello: 'Fair winds, Admiral.', build: 'Deck plan ready. Set it down.', infantry: 'Marine aboard.', vehicle: 'Cargo rolling ashore.', air: 'Flight cleared for launch.', naval: 'New sail on the water.', attack: 'Raiders off our shores.', win: 'The isles are secure. Victory.', lose: 'We are going under.' },
+    varkos: { pitch: 0.45, rate: 0.86, root: 43, type: 'sawtooth', beat: 0.2, sting: [0, 0, 7, null, 6, 0],
+      hello: 'The fortress stands ready.', build: 'Stonework finished. Set the wall.', infantry: 'Conscript reports.', vehicle: 'Iron leaves the gate.', air: 'Airship unchained.', naval: 'Warship bolted and launched.', attack: 'The walls are assaulted.', win: 'None pass Varkos. Victory.', lose: 'The fortress is breached.' },
+    ashkar: { pitch: 0.75, rate: 1.08, root: 52, type: 'triangle', beat: 0.11, sting: [0, 1, 4, 5, 7, 5, 4, null, 12],
+      hello: 'The dunes are watching.', build: 'Camp goods ready. Pitch them.', infantry: 'A blade joins the caravan.', vehicle: 'Raider saddled.', air: 'The sky hunter rises.', naval: 'Dhow on the tide.', attack: 'Strangers strike our camp.', win: 'The sands take them. Victory.', lose: 'The caravan is broken.' },
+    hollowmere: { pitch: 0.9, rate: 0.82, root: 48, type: 'sine', beat: 0.22, sting: [0, 6, 3, null, 8, 2],
+      hello: 'The marsh wakes.', build: 'It has grown. Plant it.', infantry: 'Another child of the mire.', vehicle: 'The beast crawls out.', air: 'It drifts above the reeds.', naval: 'Something stirs in the water.', attack: 'They trample our roots.', win: 'The mire swallows all. Victory.', lose: 'The marsh falls silent.' },
+    tundrak: { pitch: 0.55, rate: 0.93, root: 45, type: 'square', beat: 0.17, sting: [0, null, 7, 5, 7, 12],
+      hello: 'Winter marches with us.', build: 'Hewn and hauled. Raise it.', infantry: 'Shield bearer sworn.', vehicle: 'Sled of iron, ready.', air: 'The storm bird flies.', naval: 'Longship breaks the ice.', attack: 'Foes at the longhouse.', win: 'The frost claims them. Victory.', lose: 'Our hearths are cold.' },
+  };
+  const FACTION_VOICE = { meadow: { pitch: 1, rate: 1.08 }, ember: { pitch: 0.55, rate: 0.9 } };
+  // A nation's line, or the plain one.
+  const line = (key, plain) => (FLAVOUR[nationId] && FLAVOUR[nationId][key]) || plain;
+
+  function sting() {
+    const n = FLAVOUR[nationId];
+    if (!n || !ctx || muted) return;
+    n.sting.forEach((k, i) => {
+      if (k == null) return;
+      const f = 440 * Math.pow(2, (n.root + k - 69) / 12), at = ctx.currentTime + 0.05 + i * n.beat;
+      const last = i === n.sting.length - 1, dur = last ? n.beat * 4 : n.beat * 1.6;
+      tone(sfxBus, { at, f, dur, vol: 0.11, type: n.type, lp: 2600, attack: 0.02, vib: last ? 5 : 0 });
+      tone(sfxBus, { at, f: f / 2, dur, vol: 0.07, type: 'triangle', attack: 0.03 });
+      if (side === 'ember') noise(sfxBus, { at, f: 300, f2: 60, dur: 0.18, vol: 0.2 });
+      else tone(sfxBus, { at, f: f * 2, dur: dur * 0.6, vol: 0.025 });
+    });
+  }
+
+  // Learn who the local player is; a new game gets its nation's greeting.
+  function identify(game, playerId) {
+    if (!game || game === curGame) return;
+    curGame = game;
+    const list = game.players || [];
+    const p = (list[playerId] && list[playerId].id === playerId ? list[playerId] : list.find((q) => q && q.id === playerId)) || list[playerId];
+    const n = p && MC.NATIONS && MC.NATIONS[p.nation];
+    const next = (p && (p.faction || (n && n.faction))) || null;
+    nationId = n ? p.nation : null;
+    if (next !== side) {
+      side = next;
+      trackIdx = 0;
+      step = 0;
+      song = null;
+    }
+    if (n && !(game.time > 20)) {
+      sting();
+      say(line('hello'));
+    }
+  }
+  function factionOf(game, pid) {
+    const p = game && game.players && game.players[pid];
+    if (!p) return null;
+    return p.faction || (MC.NATIONS && MC.NATIONS[p.nation] && MC.NATIONS[p.nation].faction) || null;
   }
 
   // ---------- announcer ----------
@@ -284,8 +430,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
     }
     if (voice) u.voice = voice;
     u.lang = 'en-US';
-    u.pitch = 0.6;
-    u.rate = 0.96;
+    const v = FLAVOUR[nationId] || FACTION_VOICE[side] || { pitch: 0.6, rate: 0.96 };
+    u.pitch = v.pitch;
+    u.rate = v.rate;
     u.volume = clamp(sfxVol, 0, 1);
     synth.speak(u);
   }
@@ -307,12 +454,15 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const e = event;
     if (!e) return;
     cam = camera || cam;
+    identify(game, playerId);
     const mine = e.player === playerId || (e.player && e.player.id === playerId);
     switch (e.type) {
       case 'shot': {
         if (!inSight(game, playerId, e)) return;
         const w = typeof e.weapon === 'string' ? (MC.WEAPONS && MC.WEAPONS[e.weapon]) : e.weapon;
-        sfx(SHOT_BY_WEAPON[e.weapon] || 'shot_' + ((w && w.sfx) || e.weapon), spatial(e, cam));
+        const where = spatial(e, cam);
+        where.faction = factionOf(game, e.owner);
+        sfx(SHOT_BY_WEAPON[e.weapon] || 'shot_' + ((w && w.sfx) || e.weapon), where);
         break;
       }
       case 'explosion': {
@@ -328,7 +478,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       case 'ready':
         if (!mine) return;
         sfx('ready');
-        if (e.category === 'building' || e.category === 'defense') say('Construction complete. Deploy it.');
+        if (e.category === 'building' || e.category === 'defense') say(line('build', 'Construction complete. Deploy it.'));
         break;
       case 'built':
         if (mine) sfx('place', spatial(e, cam));
@@ -338,7 +488,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
         sfx('ready', { vol: 0.5 });
         const d = MC.DEFS[e.what];
         const kind = d && d.cat;
-        say(kind === 'infantry' ? 'Soldier ready.' : kind === 'air' ? 'Aircraft armed.' : kind === 'naval' ? 'Warship launched.' : 'Armour ready.');
+        const plain = { infantry: 'Soldier ready.', air: 'Aircraft armed.', naval: 'Warship launched.' };
+        say(line(plain[kind] ? kind : 'vehicle', plain[kind] || 'Armour ready.'));
         break;
       }
       case 'lost': {
@@ -351,7 +502,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (!mine) return;
         sfx('alert');
         const d = MC.DEFS[e.what];
-        say(d && d.harvester ? 'Hauler under fire.' : d && d.kind === 'unit' ? 'Our forces are engaged.' : 'Our base is under attack.');
+        say(d && d.harvester ? 'Hauler under fire.' : d && d.kind === 'unit' ? 'Our forces are engaged.' : line('attack', 'Our base is under attack.'));
         break;
       }
       case 'captured':
@@ -411,7 +562,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const p = game && game.players[playerId];
         const won = p && p.team === e.winnerTeam;
         lastSpeech = 0;
-        say(won ? 'Victory. The enemy is broken.' : 'Mission failed. We have been overrun.');
+        say(won ? line('win', 'Victory. The enemy is broken.') : line('lose', 'Mission failed. We have been overrun.'));
+        if (won) sting();
         if (ctx && !muted) {
           (won ? [147, 196, 220, 294] : [147, 139, 110, 73]).forEach((f, i) => [1, 1.008, 1.5].forEach((m) =>
             tone(sfxBus, { f: f * m, dur: i === 3 ? 1.8 : 0.35, vol: 0.09, delay: i * 0.28, type: 'sawtooth', lp: 1500 })));
@@ -430,7 +582,19 @@ var MC = globalThis.MC || (globalThis.MC = {});
     { name: 'Foundry of War', bpm: 128, root: 40, scale: 'phrygian', prog: [0, 0, 1, 0, 0, 3, 1, 1], seed: 47 },
     { name: 'Night Offensive', bpm: 96, root: 36, scale: 'harmonic', prog: [0, 5, 3, 4, 0, 5, 1, 4], seed: 83 },
     { name: 'Scorched Line', bpm: 138, root: 41, scale: 'minor', prog: [0, 0, 6, 5, 0, 0, 3, 6], seed: 29 },
+    { name: 'Clear Signal', bpm: 122, root: 45, scale: 'minor', prog: [0, 5, 2, 6, 0, 5, 3, 4], seed: 131, style: 'tech' },
+    { name: 'Orbital Vector', bpm: 132, root: 43, scale: 'harmonic', prog: [0, 0, 3, 5, 0, 0, 5, 4], seed: 173, style: 'tech' },
+    { name: 'Hammer Shift', bpm: 92, root: 35, scale: 'phrygian', prog: [0, 0, 0, 1, 0, 0, 3, 1], seed: 211, style: 'iron' },
+    { name: 'Molten Column', bpm: 104, root: 37, scale: 'minor', prog: [0, 0, 5, 4, 0, 0, 1, 0], seed: 257, style: 'iron' },
   ];
+  // menus play the marches; in a match each faction has its own set
+  const byName = (...names) => names.map((n) => TRACKS.find((t) => t.name === n));
+  const PLAYLISTS = {
+    menu: byName('Forced March', 'Night Offensive', 'Foundry of War', 'Scorched Line'),
+    meadow: byName('Clear Signal', 'Orbital Vector', 'Night Offensive'),
+    ember: byName('Hammer Shift', 'Foundry of War', 'Molten Column'),
+  };
+  const playlist = () => PLAYLISTS[side] || PLAYLISTS.menu;
   let wantMusic = false, timer = null, trackIdx = 0, step = 0, nextTime = 0, song = null;
 
   function rand(seed) {
@@ -463,7 +627,54 @@ var MC = globalThis.MC || (globalThis.MC = {});
     for (const m of [0.994, 1.006]) tone(musicBus, { at: t, f: f * m, dur, vol, attack: 0.04, type: 'sawtooth', lp: 1500 });
   }
 
+  // Vanguard: sequenced synths, tight electronic kit, glassy lead.
+  function playTech(tr, t, i) {
+    const six = 15 / tr.bpm;
+    const bar = Math.floor(i / 16), s16 = i % 16;
+    const part = Math.floor(bar / 8);
+    const chord = tr.prog[bar % 8];
+    if (s16 % 4 === 0) tone(musicBus, { at: t, f: 150, f2: 45, dur: 0.13, vol: 0.5 });
+    if (s16 === 4 || s16 === 12 || (bar % 8 === 7 && s16 >= 12)) noise(musicBus, { at: t, f: 3200, ft: 'bandpass', q: 1.2, dur: 0.08, vol: 0.16 });
+    if (s16 % 4 === 2 || (part >= 2 && s16 % 2)) noise(musicBus, { at: t, f: 9000, ft: 'highpass', dur: 0.022, vol: s16 % 4 === 2 ? 0.09 : 0.035 });
+    if (s16 % 2 === 0) tone(musicBus, { at: t, f: degree(tr, chord, s16 % 4 ? 1 : 0), dur: six * 1.6, vol: 0.2, type: 'square', lp: 750 });
+    if (part >= 1) tone(musicBus, { at: t, f: degree(tr, chord + [0, 2, 4, 7][(s16 + bar) % 4], 2), dur: six * 0.9, vol: 0.045, type: 'triangle' });
+    if (s16 === 0) [0, 2, 4].forEach((k) => tone(musicBus, { at: t, f: degree(tr, chord + k, 1), dur: six * 16, vol: 0.035, attack: 0.5, type: 'sawtooth', lp: 1200 }));
+    const n = part >= 2 && s16 % 4 === 0 ? song.lead[((bar % 8) * 4) + s16 / 4] : null;
+    if (n != null) {
+      tone(musicBus, { at: t, f: degree(tr, n, 2), dur: six * 5, vol: 0.09, attack: 0.01, vib: 5.5 });
+      if (part === 3) tone(musicBus, { at: t + six * 3, f: degree(tr, n, 3), dur: six * 2, vol: 0.035 });
+    }
+  }
+
+  // Dominion: slow stomping drums, struck iron, steam and a grinding low choir of brass.
+  function playIron(tr, t, i) {
+    const six = 15 / tr.bpm;
+    const bar = Math.floor(i / 16), s16 = i % 16;
+    const part = Math.floor(bar / 8);
+    const chord = tr.prog[bar % 8];
+    const fill = bar % 8 === 7 && s16 >= 8;
+    if (s16 === 0 || s16 === 3 || s16 === 8 || (part === 3 && s16 === 11)) tone(musicBus, { at: t, f: 90, f2: 28, dur: 0.34, vol: 0.62 });
+    if (s16 === 4 || s16 === 12 || fill) {
+      noise(musicBus, { at: t, f: 700, f2: 150, dur: 0.22, vol: fill ? 0.08 + (s16 - 8) * 0.022 : 0.28 });
+      [1, 1.47, 2.09].forEach((m) => tone(musicBus, { at: t, f: 290 * m, dur: 0.26, vol: fill ? 0.02 : 0.04, type: 'square', lp: 3200 }));
+    }
+    if (part >= 1 && s16 % 4 === 2) noise(musicBus, { at: t, f: 5000, ft: 'highpass', dur: 0.09, vol: 0.05, attack: 0.04 });
+    const b = song.bass[s16];
+    if (b != null) tone(grit, { at: t, f: degree(tr, chord + b, -1), dur: six * 1.4, vol: 0.6, type: 'sawtooth', lp: 700 });
+    if (s16 === 0) {
+      tone(musicBus, { at: t, f: degree(tr, chord, -1), dur: six * 16, vol: 0.22, attack: 0.2, type: 'triangle' });
+      if (part >= 1) [0, 4].forEach((k) => brass(t, degree(tr, chord + k, 0), six * 7, 0.07));
+    }
+    const n = part >= 2 && s16 % 8 === 0 ? song.lead[((bar % 8) * 4) + s16 / 4] : null;
+    if (n != null) {
+      brass(t, degree(tr, n, 1), six * 8, 0.085);
+      if (part === 3) brass(t, degree(tr, n, 0), six * 8, 0.07);
+    }
+  }
+
   function playStep(tr, t, i) {
+    if (tr.style === 'tech') return playTech(tr, t, i);
+    if (tr.style === 'iron') return playIron(tr, t, i);
     const six = 15 / tr.bpm;
     const bar = Math.floor(i / 16), s16 = i % 16;
     const part = Math.floor(bar / 8); // 0 drums and bass, 1 stabs, 2 theme, 3 full assault
@@ -501,13 +712,14 @@ var MC = globalThis.MC || (globalThis.MC = {});
     if (nextTime < ctx.currentTime) nextTime = ctx.currentTime + 0.05;
     const ahead = typeof document !== 'undefined' && document.hidden ? 1.2 : 0.3;
     while (nextTime < ctx.currentTime + ahead) {
-      const tr = TRACKS[trackIdx];
+      const list = playlist();
+      const tr = list[trackIdx % list.length];
       if (!song) song = compose(tr);
       playStep(tr, nextTime, step);
       nextTime += 15 / tr.bpm;
       if (++step >= 16 * 32) {
         step = 0;
-        trackIdx = (trackIdx + 1) % TRACKS.length;
+        trackIdx = (trackIdx + 1) % playlist().length;
         song = null;
         nextTime += 1;
       }
@@ -531,7 +743,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       musicBus.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
       step = 0;
       song = null;
-      trackIdx = (trackIdx + 1) % TRACKS.length;
+      trackIdx = (trackIdx + 1) % playlist().length;
     }
   }
 

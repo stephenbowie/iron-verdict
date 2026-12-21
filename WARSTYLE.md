@@ -7,7 +7,7 @@ Tone: mean, gritty, modern war. No cute faces, animal critters, pastels, candy o
 Smooth, crisp, high-end modern rendering: steel, concrete, camo, scorched earth, smoke, fire,
 hard directional light, long shadows, muted terrain with vivid team colour and hot orange/cyan effects.
 
-Game title: **IRON VERDICT**. Keep the `MC` global and every internal id unchanged.
+Game title: **HENRY'S WRATH**. Keep the `MC` global and every internal id unchanged.
 
 Factions (internal ids stay `meadow` and `ember`):
 - meadow -> "Vanguard Pact": angular, high-tech, precision; blue-grey steel, beam weapons.

@@ -36,8 +36,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
   // kind: 0 painted armour, 1 concrete, 2 rock, 3 cloth, 4 bare metal, 5 rubber/skin, 6 wood, 7 brick, 8 emissive/glass
   const mat = (c, r, m, e, t, k) => ({ c: new THREE.Color(c), r: r == null ? 0.7 : r, m: m || 0, e: e || 0, t: t || 0, k: k != null ? k : e > 0.5 ? 8 : m >= 0.7 ? 4 : m >= 0.08 ? 0 : 1 });
   const M = {
-    steel: mat('#626d74', 0.55, 0.55), steelD: mat('#394046', 0.6, 0.55), steelL: mat('#878f92', 0.5, 0.6),
-    iron: mat('#655f48', 0.68, 0.4), ironD: mat('#34302b', 0.62, 0.55), ironL: mat('#7c7359', 0.62, 0.4),
+    steel: mat('#a9bccd', 0.42, 0.35, 0, 0, 9), steelD: mat('#566e8a', 0.45, 0.4, 0, 0, 9), steelL: mat('#dce7f0', 0.36, 0.3, 0, 0, 9),
+    iron: mat('#5a4a30', 0.7, 0.45, 0, 0, 10), ironD: mat('#302822', 0.66, 0.55, 0, 0, 10), ironL: mat('#7a6038', 0.64, 0.45, 0, 0, 10),
     rust: mat('#5e3420', 0.82, 0.35), gun: mat('#232425', 0.42, 0.8), black: mat('#0e0e0f', 0.65, 0.3, 0, 0, 5),
     metal: mat('#80858a', 0.36, 0.9), brass: mat('#94763a', 0.4, 0.85), copper: mat('#8a5434', 0.42, 0.8),
     rubber: mat('#181716', 0.95, 0, 0, 0, 5), glass: mat('#0d1d24', 0.08, 0.6, 0.15, 0, 8),
@@ -46,7 +46,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     brick: mat('#6e3f30', 0.95, 0, 0, 0, 7), white: mat('#a8a69c', 0.72, 0.1), red: mat('#6e1a12', 0.6, 0.15),
     yellow: mat('#96761c', 0.65, 0.2), skin: mat('#8e654a', 0.8, 0, 0, 0, 5), boot: mat('#1d1914', 0.85, 0.05, 0, 0, 3), helm: mat('#3d4438', 0.6, 0.3),
     team: mat('#ffffff', 0.6, 0.25, 0.02, 1, 0), teamD: mat('#a0a0a0', 0.65, 0.25, 0, 1, 0), teamG: mat('#ffffff', 0.3, 0, 0.9, 1, 8),
-    cyan: mat('#48c4e0', 0.3, 0, 1.25), roof: mat('#5a5c58', 0.72, 0.3), orange: mat('#ff7a14', 0.4, 0, 1.8), redG: mat('#e0200f', 0.4, 0, 1.9),
+    cyan: mat('#3fd8ff', 0.3, 0, 1.7), roof: mat('#5a5c58', 0.72, 0.3), orange: mat('#ff7a14', 0.4, 0, 1.8), redG: mat('#e0200f', 0.4, 0, 1.9),
     green: mat('#5a9a22', 0.4, 0, 0.65, 0, 8), violet: mat('#9a4ae0', 0.4, 0, 0.9), warm: mat('#ffb85a', 0.5, 0, 1.1),
     ice: mat('#a8d8ee', 0.12, 0.3, 0.55, 0, 8), frost: mat('#8c9aa2', 0.55, 0.45),
     leaf: mat('#26361f', 0.95, 0, 0, 0, 3), leaf2: mat('#37451f', 0.95, 0, 0, 0, 3), leaf3: mat('#474b28', 0.95, 0, 0, 0, 3),
@@ -188,6 +188,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   function makeModel(build) {
     const parts = [];
     const api = {
+      parts,
       part(kind, pivot, extra) {
         const G = new Geo(), p = Object.assign({ kind, G, pivot: pivot || [0, 0, 0] }, extra);
         parts.push(p);
@@ -214,112 +215,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
     return { parts: out, h, muzzle: api.muzzle };
   }
 
-  // ---------------------------------------------------------------- infantry and war dogs
-  const CR = {
-    m_infantry: { suit: '#4c565a', helm: 'angular', gun: 'rifle', visor: 'cyan' },
-    m_engineer: { suit: '#8a7434', helm: 'hard', gun: 'torch', pack: 'tool' },
-    m_dog: { quad: true, fur: '#4a3b2c', vest: true },
-    m_rocketeer: { suit: '#414d5c', helm: 'full', gun: 'rotary', visor: 'orange', pack: 'jet' },
-    m_sniper: { suit: '#56553a', helm: 'hood', gun: 'sniper' },
-    m_spy: { suit: '#34343a', helm: 'cap', gun: 'pistol', coat: true },
-    m_hero: { suit: '#39444f', helm: 'beret', gun: 'twin', plates: true, pack: 'satchel', s: 1.22, visor: 'cyan' },
-    e_infantry: { suit: '#57503a', helm: 'stahl', gun: 'rifle', coat: true, visor: 'warm' },
-    e_engineer: { suit: '#6d4a32', helm: 'weld', gun: 'wrench', pack: 'tool' },
-    e_dog: { quad: true, fur: '#2b2522', s: 1.15 },
-    e_flak: { suit: '#5c4a3c', helm: 'stahl', gun: 'flak', pack: 'drum', s: 1.08 },
-    e_shock: { suit: '#4d4b48', helm: 'diver', gun: 'arc', pack: 'coils', plates: true, s: 1.14 },
-    e_bomber: { suit: '#5a5236', helm: 'stahl', gun: 'tube', pack: 'satchel', visor: 'orange' },
-    e_mind: { suit: '#3a2228', helm: 'psi', coat: true, s: 1.08 },
-    e_hero: { suit: '#4a332c', helm: 'officer', gun: 'twin', coat: true, s: 1.3 },
-  };
-  const darker = (hex, k) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
-  function soldierModel(api, d) {
-    const S = api.body, k = d.s || 1;
-    const suit = mat(d.suit, 0.92, 0, 0, 0, 3), dk = mat(darker(d.suit, 0.62), 0.92, 0, 0, 0, 3), web = mat(darker(d.suit, 0.42), 0.9, 0.05, 0, 0, 3);
-    const V = (a) => a.map((v) => v * k);
-    const B = (x, y, z, sx, sy, sz, m, o) => S.box(x * k, y * k, z * k, sx * k, sy * k, sz * k, m, o);
-    const rod = (a, b, r, m, o) => S.rod(V(a), V(b), r * k, m, o);
-    const ball = (x, y, z, r, m, o) => S.ball(x * k, y * k, z * k, r * k, m, Object.assign({ seg: 10, rows: 7 }, o));
-    const cyl = (x, y, z, r, h, m, o) => S.cyl(x * k, y * k, z * k, r * k, h * k, m, Object.assign({ seg: 10 }, o));
-    const wide = d.plates ? 1.18 : 1;
-    for (const s of [-1, 1]) {
-      const an = [s < 0 ? 1 : 2, 0, 0.37 * k], z = s * 0.052 * wide;
-      rod([0, 0.38, z], [0.022, 0.21, z * 1.08], 0.04 * wide, suit, { r2: 0.03 * k, anim: an, seg: 7 });
-      rod([0.022, 0.21, z * 1.08], [-0.005, 0.06, z * 1.15], 0.03 * wide, suit, { r2: 0.024 * k, anim: an, seg: 7 });
-      B(0.02, 0, z * 1.15, 0.11, 0.06, 0.056, M.boot, { anim: an });
-      B(0.045, 0.185, z * 1.08, 0.022, 0.05, 0.05, web, { anim: an });
-      B(0.0, 0.27, z + s * 0.035 * wide, 0.05, 0.07, 0.022, web, { anim: an });
-    }
-    B(0, 0.355, 0, 0.1, 0.055, 0.155 * wide, web);
-    S.prism([[-0.05 * k, -0.07 * k * wide], [0.052 * k, -0.07 * k * wide], [0.052 * k, 0.07 * k * wide], [-0.05 * k, 0.07 * k * wide]], 0.4 * k, 0.2 * k, suit, { tx: 1.1, tz: 1.42 });
-    B(0.052, 0.45, 0, 0.038, 0.12, 0.15 * wide, d.plates ? M.gun : dk, { b: 0.012 * k });
-    B(-0.055, 0.45, 0, 0.03, 0.13, 0.15 * wide, d.plates ? M.gun : dk);
-    for (const z of [-0.045, 0, 0.045]) B(0.074, 0.425, z, 0.022, 0.055, 0.036, web);
-    if (d.coat) S.prism([[-0.075 * k, -0.095 * k], [0.05 * k, -0.095 * k], [0.05 * k, 0.095 * k], [-0.075 * k, 0.095 * k]], 0.2 * k, 0.22 * k, dk, { tx: 0.8, tz: 0.88 });
-    for (const s of [-1, 1]) { ball(0, 0.575, s * 0.105 * wide, 0.038 * wide, suit); B(0.002, 0.585, s * 0.118 * wide, 0.055, 0.035, 0.038, M.team, { b: 0.012 * k }); }
-    rod([0, 0.59, 0], [0.006, 0.645, 0], 0.028, M.skin);
-    const h = d.helm, visor = d.visor && M[d.visor], full = h === 'full' || h === 'diver';
-    ball(0.008, 0.675, 0, 0.048, full ? dk : M.skin, { sy: 1.1 });
-    const helmet = (m, r) => { ball(0, 0.692, 0, r || 0.064, m, { half: true, sy: 0.95 }); cyl(0, 0.678, 0, (r || 0.064) * 1.04, 0.018, m); cyl(0, 0.694, 0, (r || 0.064) * 1.07, 0.012, M.teamD); };
-    if (h === 'angular') { helmet(M.helm); B(0.055, 0.69, 0, 0.022, 0.018, 0.07, M.gun); B(0.05, 0.72, 0.0, 0.03, 0.02, 0.025, M.gun); }
-    if (h === 'stahl') { helmet(M.olive, 0.068); B(0.042, 0.625, 0, 0.035, 0.05, 0.05, M.black); cyl(0.065, 0.64, 0, 0.018, 0.02, M.gun, { axis: 'x' }); }
-    if (h === 'hard') { helmet(M.yellow); B(0.062, 0.7, 0, 0.018, 0.022, 0.03, M.warm); }
-    if (h === 'full') { ball(0, 0.685, 0, 0.068, M.helm); B(0, 0.735, 0, 0.09, 0.02, 0.025, M.teamD); }
-    if (h === 'hood') { ball(-0.008, 0.69, 0, 0.068, M.olive, { sy: 1.05 }); for (let i = 0; i < 40; i++) ball(-0.08 + hash(i, 1) * 0.11, 0.4 + hash(i, 2) * 0.33, (hash(i, 3) - 0.5) * 0.24, 0.017, i & 1 ? M.leaf2 : M.olive, { seg: 5, rows: 3 }); }
-    if (h === 'cap') { cyl(0, 0.705, 0, 0.052, 0.03, M.black); B(0.058, 0.706, 0, 0.045, 0.01, 0.06, M.black); cyl(0, 0.707, 0, 0.054, 0.01, M.teamD); }
-    if (h === 'beret') { ball(-0.008, 0.718, 0.006, 0.062, M.teamD, { sy: 0.42 }); B(0.045, 0.705, -0.03, 0.014, 0.018, 0.018, M.brass); }
-    if (h === 'weld') { helmet(M.ironD); B(0.052, 0.63, 0, 0.022, 0.085, 0.085, M.ironD); B(0.066, 0.68, 0, 0.006, 0.018, 0.05, M.orange); }
-    if (h === 'diver') { ball(0, 0.68, 0, 0.078, M.copper); cyl(0.068, 0.68, 0, 0.03, 0.022, M.cyan, { axis: 'x' }); ball(0, 0.76, 0, 0.016, M.teamG); }
-    if (h === 'psi') { ball(-0.012, 0.69, 0, 0.068, M.black, { sy: 1.1 }); for (const s of [-1, 1]) { rod([-0.02, 0.72, s * 0.035], [-0.05, 0.83, s * 0.09], 0.006, M.metal); ball(-0.05, 0.83, s * 0.09, 0.014, M.redG); ball(0.05, 0.68, s * 0.02, 0.008, M.redG); } }
-    if (h === 'officer') { cyl(0, 0.71, 0, 0.052, 0.038, M.ironD, { r2: 0.072 * k }); B(0.058, 0.712, 0, 0.045, 0.01, 0.07, M.black); cyl(0, 0.716, 0, 0.058, 0.012, M.team); B(0.066, 0.728, 0, 0.008, 0.016, 0.022, M.brass); }
-    if (visor && h !== 'hood') B(0.05, 0.672, 0, 0.012, 0.014, 0.066, visor, { b: 0 });
-    if (!d.pack) { B(-0.095, 0.44, 0, 0.055, 0.14, 0.12, dk, { b: 0.018 * k }); B(-0.095, 0.585, 0, 0.05, 0.035, 0.125, web); }
-    if (d.pack === 'jet') for (const s of [-1, 1]) { cyl(-0.1, 0.4, s * 0.055, 0.034, 0.22, M.steelD); S.cone(-0.1 * k, 0.62 * k, s * 0.055 * k, 0.034 * k, 0.05 * k, M.gun); cyl(-0.1, 0.355, s * 0.055, 0.028, 0.045, M.orange, { r2: 0.019 * k }); B(-0.11, 0.52, s * 0.17, 0.07, 0.014, 0.16, M.steel); B(-0.11, 0.535, s * 0.23, 0.06, 0.008, 0.035, M.team); }
-    if (d.pack === 'tool') { B(-0.095, 0.42, 0, 0.07, 0.14, 0.13, M.red); B(-0.095, 0.49, 0, 0.074, 0.02, 0.134, M.yellow); }
-    if (d.pack === 'satchel') { B(-0.09, 0.4, 0, 0.065, 0.14, 0.14, M.olive); ball(-0.126, 0.47, 0, 0.012, M.redG); }
-    if (d.pack === 'drum') { cyl(-0.11, 0.49, 0, 0.07, 0.075, M.ironD, { axis: 'x' }); cyl(-0.155, 0.49, 0, 0.03, 0.022, M.team, { axis: 'x' }); }
-    if (d.pack === 'coils') { B(-0.095, 0.42, 0, 0.065, 0.17, 0.15, M.ironD); for (const s of [-1, 1]) { rod([-0.1, 0.55, s * 0.055], [-0.1, 0.78, s * 0.055], 0.009, M.copper); for (let i = 0; i < 3; i++) S.torus(-0.1 * k, (0.62 + i * 0.045) * k, s * 0.055 * k, 0.024 * k, 0.007 * k, M.copper, { rx: Math.PI / 2, seg: 5, n: 10 }); ball(-0.1, 0.8, s * 0.055, 0.018, M.cyan); } }
-    if (d.pack === 'gas') { for (const s of [-1, 1]) { cyl(-0.12, 0.34, s * 0.06, 0.05, 0.27, M.olive); ball(-0.12, 0.61, s * 0.06, 0.05, M.olive, { half: true }); cyl(-0.12, 0.52, s * 0.06, 0.053, 0.022, M.yellow); } rod([-0.12, 0.34, 0.07], [0.12, 0.45, 0.07], 0.012, M.rubber); }
-    const g = d.gun, gz = 0.05, gy = 0.49;
-    for (const s of [-1, 1]) {
-      const hand = g === 'twin' ? [0.14, gy, s * 0.11] : g ? [s > 0 ? 0.07 : 0.17, gy - 0.015, s > 0 ? gz + 0.015 : gz - 0.015] : [0.015, 0.35, s * 0.14];
-      const elbow = [s > 0 && g ? -0.025 : 0.04, 0.465, s * 0.135 * wide];
-      if (!g) elbow[0] = 0.0;
-      rod([0, 0.57, s * 0.108 * wide], elbow, 0.027 * wide, suit, { seg: 7 }); rod(elbow, hand, 0.022, dk, { seg: 7 }); ball(hand[0], hand[1], hand[2], 0.02, M.black, { seg: 6, rows: 4 });
-    }
-    if (g === 'rifle') { B(0.12, gy, gz, 0.19, 0.042, 0.026, M.gun); B(0.0, gy - 0.018, gz, 0.08, 0.052, 0.022, M.gun); rod([0.2, gy + 0.026, gz], [0.34, gy + 0.026, gz], 0.008, M.black); B(0.125, gy - 0.062, gz, 0.032, 0.068, 0.018, M.black, { rz: 0.2 }); B(0.11, gy + 0.042, gz, 0.07, 0.02, 0.018, M.black); }
-    if (g === 'sniper') { rod([-0.03, gy + 0.022, gz], [0.46, gy + 0.022, gz], 0.009, M.gun); B(0.08, gy, gz, 0.18, 0.04, 0.025, M.olive); cyl(0.11, gy + 0.06, gz, 0.015, 0.11, M.black, { axis: 'x' }); ball(0.168, gy + 0.06, gz, 0.012, M.redG); }
-    if (g === 'pistol') { B(0.19, gy, gz, 0.085, 0.03, 0.022, M.gun); rod([0.23, gy + 0.015, gz], [0.29, gy + 0.015, gz], 0.012, M.black); }
-    if (g === 'twin') for (const s of [-1, 1]) { B(0.19, gy, s * 0.11, 0.1, 0.038, 0.026, M.metal); B(0.155, gy - 0.038, s * 0.11, 0.028, 0.045, 0.022, M.black); }
-    if (g === 'rotary') { cyl(0.13, gy, gz, 0.036, 0.15, M.steelD, { axis: 'x' }); for (const a of [0, 2.1, 4.2]) rod([0.2, gy + Math.cos(a) * 0.016, gz + Math.sin(a) * 0.016], [0.33, gy + Math.cos(a) * 0.016, gz + Math.sin(a) * 0.016], 0.006, M.metal); }
-    if (g === 'flak') { B(0.09, gy, gz, 0.17, 0.075, 0.065, M.ironD); for (const s of [-1, 1]) rod([0.17, gy + 0.04, gz + s * 0.018], [0.37, gy + 0.07, gz + s * 0.018], 0.012, M.gun); }
-    if (g === 'tube') { rod([-0.17, 0.62, 0.09], [0.24, 0.63, 0.09], 0.034, M.olive, { seg: 10 }); rod([0.24, 0.63, 0.09], [0.27, 0.63, 0.09], 0.046, M.black, { seg: 10 }); ball(0.29, 0.63, 0.09, 0.028, M.ironD); }
-    if (g === 'arc') { B(0.1, gy, gz, 0.14, 0.05, 0.044, M.ironD); for (const s of [-1, 1]) rod([0.16, gy + 0.03, gz + s * 0.018], [0.26, gy + 0.03, gz + s * 0.026], 0.007, M.copper); ball(0.26, gy + 0.03, gz, 0.019, M.cyan); }
-    if (g === 'torch') { B(0.13, gy, gz, 0.12, 0.036, 0.036, M.red); ball(0.22, gy + 0.008, gz, 0.015, M.cyan); }
-    if (g === 'wrench') { rod([0.04, gy, gz], [0.24, gy + 0.06, gz], 0.013, M.metal); S.torus(0.265 * k, (gy + 0.067) * k, gz * k, 0.026 * k, 0.009 * k, M.metal, { rx: Math.PI / 2, arc: 4.9, seg: 5, n: 10 }); }
-    if (g === 'sprayer') { rod([-0.02, gy - 0.02, gz], [0.36, gy, gz], 0.022, M.ironD, { seg: 8 }); cyl(0.38, gy, gz, 0.036, 0.055, M.gun, { axis: 'x' }); ball(0.41, gy, gz, 0.018, M.green); B(0.12, gy - 0.075, gz, 0.04, 0.07, 0.035, M.olive); }
-    api.muzzle = [0.34 * k, (gy + 0.02) * k];
-    if (d.extra) d.extra({ S, B, rod, ball, cyl, k, suit, dk, web, gy, gz, V, api });
-  }
-  function dogModel(api, d) {
-    const S = api.body, k = d.s || 1, fur = mat(d.fur, 0.95, 0), dk = mat(darker(d.fur, 0.55), 0.95, 0);
-    const o = { seg: 10, rows: 7 }, sc = (e) => Object.assign({}, o, e);
-    for (const a of [-1, 1]) for (const b of [-1, 1]) {
-      const an = [a * b > 0 ? 1 : 2, a * 0.15 * k, 0.24 * k];
-      S.rod([a * 0.15 * k, 0.26 * k, b * 0.07 * k], [(a * 0.16 + 0.02) * k, 0.02, b * 0.085 * k], 0.028 * k, dk, { anim: an });
-      S.box((a * 0.16 + 0.035) * k, 0, b * 0.085 * k, 0.08 * k, 0.04 * k, 0.055 * k, M.black, { anim: an });
-    }
-    S.ball(0.09 * k, 0.3 * k, 0, 0.12 * k, fur, sc({ sx: 1.2 })); S.ball(-0.11 * k, 0.29 * k, 0, 0.1 * k, fur, sc({ sx: 1.2 })); S.rod([-0.1 * k, 0.29 * k, 0], [0.09 * k, 0.3 * k, 0], 0.095 * k, fur, { seg: 10 });
-    S.rod([0.15 * k, 0.34 * k, 0], [0.26 * k, 0.45 * k, 0], 0.06 * k, fur, { seg: 8 });
-    S.ball(0.28 * k, 0.47 * k, 0, 0.075 * k, fur, o); S.box(0.36 * k, 0.42 * k, 0, 0.11 * k, 0.055 * k, 0.065 * k, dk);
-    S.ball(0.42 * k, 0.46 * k, 0, 0.018 * k, M.black, o);
-    for (const s of [-1, 1]) { S.cone(0.25 * k, 0.51 * k, s * 0.045 * k, 0.03 * k, 0.1 * k, dk); S.ball(0.335 * k, 0.49 * k, s * 0.035 * k, 0.012 * k, M.orange, o); S.box(0.385 * k, 0.405 * k, s * 0.022 * k, 0.035 * k, 0.02 * k, 0.008 * k, M.white, { b: 0 }); }
-    S.torus(0.21 * k, 0.4 * k, 0, 0.068 * k, 0.018 * k, M.team, { rz: 0.8, ry: Math.PI / 2 });
-    S.rod([-0.2 * k, 0.33 * k, 0], [-0.36 * k, 0.44 * k, 0], 0.022 * k, dk, { r2: 0.008 * k });
-    if (d.vest) { S.box(0, 0.31 * k, 0, 0.2 * k, 0.11 * k, 0.21 * k, M.steelD); S.box(0, 0.42 * k, 0, 0.1 * k, 0.012 * k, 0.215 * k, M.team); S.box(-0.05 * k, 0.43 * k, 0, 0.05 * k, 0.04 * k, 0.06 * k, M.cyan); }
-    else { S.box(0.02 * k, 0.33 * k, 0, 0.08 * k, 0.09 * k, 0.215 * k, M.team); for (let i = 0; i < 5; i++) S.cone((0.14 - i * 0.06) * k, 0.39 * k, 0, 0.018 * k, 0.07 * k, M.metal); }
-    api.muzzle = [0.4, 0.45];
-  }
+  let FAC = ''; // faction of the model being built: 'm' Vanguard, 'e' Dominion, '' neutral or prop
+
+  // ---------------------------------------------------------------- infantry and war dogs (figures.js)
+  const FIG = MC.Figures.create({ mat, M, Geo, hash });
+  const CR = FIG.CR;
 
   // ---------------------------------------------------------------- vehicle parts
   function track(S, z, len, h, w, x) {
@@ -337,8 +237,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const sp = 0.085;
     for (let tx = x - len / 2 + h * 0.3; tx < x + len / 2 - h * 0.3 - sp * 0.5; tx += sp) S.box(tx, h - 0.008, z, sp * 0.55, 0.022, w * 1.06, M.ironD, { b: 0, anim: [3, sp, 0] });
   }
-  const tracks = (S, len, gap, h, w) => { track(S, -gap, len, h, w); track(S, gap, len, h, w); };
+  const tracks = (S, len, gap, h, w) => { if (FAC === 'm') return hover(S, len, gap, h, w); track(S, -gap, len, h, w); track(S, gap, len, h, w); };
   function wheels(S, xs, gap, r, w) {
+    if (FAC === 'm') return repulsors(S, xs, gap, r);
     for (const x of xs) for (const s of [-1, 1]) {
       const an = [4, x, r];
       S.cyl(x, r, s * gap, r, w, M.rubber, { axis: 'z', seg: 16, anim: an });
@@ -393,7 +294,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       for (const s of [-1, 1]) { S.box(-0.01, 0.2, s * 0.35, 0.98, 0.06, 0.12, M.ironD); rivets(S, -0.42, 0.4, 0.265, s * 0.39); S.box(0.1, 0.262, s * 0.33, 0.24, 0.05, 0.09, M.rust); }
       S.box(-0.38, 0.27, 0, 0.18, 0.08, 0.32, M.rust); pipes(S, -0.46, 0.24, 0.12, 0.15); lights(S, 0.49, 0.22, 0.09); stowage(S, -0.3, 0.35, 0, 3);
       const T = a.part('turret', [0.02, 0.28, 0]);
-      T.prism([[-0.28, -0.22], [0.14, -0.23], [0.26, -0.11], [0.26, 0.11], [0.14, 0.23], [-0.28, 0.22]], 0, 0.17, M.ironL, { tx: 0.82 });
+      T.cyl(0, 0, 0, 0.27, 0.07, M.ironD, { seg: 14 }); T.ball(-0.02, 0.06, 0, 0.25, M.ironL, { half: true, sy: 0.52, seg: 14 }); T.torus(0, 0.065, 0, 0.255, 0.018, M.rust, { rx: Math.PI / 2 }); T.cyl(-0.07, 0.15, -0.08, 0.085, 0.06, M.iron, { seg: 8 });
       T.box(-0.16, 0.162, 0, 0.09, 0.02, 0.38, M.team); T.box(0.27, 0.035, 0, 0.11, 0.11, 0.22, M.ironD);
       gun(T, 0.3, 0.09, 0, 0.48, 0.046, M.ironD); hatch(T, -0.06, 0.165, -0.08, 0.08); gun(T, -0.02, 0.23, 0.11, 0.22, 0.012);
       rivets(T, -0.22, 0.12, 0.17, 0.17); rivets(T, -0.22, 0.12, 0.17, -0.17); antenna(T, -0.24, 0.15, 0.15, 0.3);
@@ -406,7 +307,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       S.prism([[0.4, -0.28], [0.72, -0.12], [0.72, 0.12], [0.4, 0.28]], 0.1, 0.16, M.rust, { tx: 0.85 });
       S.box(-0.52, 0.35, 0, 0.2, 0.12, 0.44, M.ironD); pipes(S, -0.63, 0.3, 0.17, 0.26); stowage(S, -0.34, 0.46, 0, 9); lights(S, 0.71, 0.21, 0.1);
       const T = a.part('turret', [-0.02, 0.36, 0]);
-      T.prism([[-0.38, -0.27], [0.12, -0.3], [0.33, -0.15], [0.33, 0.15], [0.12, 0.3], [-0.38, 0.27]], 0, 0.24, M.ironL, { tx: 0.8 });
+      T.cyl(0, 0, 0, 0.36, 0.1, M.ironD, { seg: 16 }); T.ball(-0.03, 0.09, 0, 0.34, M.ironL, { half: true, sy: 0.55, seg: 16 }); T.torus(0, 0.095, 0, 0.345, 0.024, M.rust, { rx: Math.PI / 2 });
       T.box(-0.2, 0.232, 0, 0.12, 0.022, 0.46, M.team); T.box(0.34, 0.06, 0, 0.12, 0.13, 0.36, M.ironD);
       for (const s of [-1, 1]) { gun(T, 0.36, 0.125, s * 0.105, 0.56, 0.048, M.ironD); T.box(-0.14, 0.1, s * 0.34, 0.3, 0.17, 0.14, M.ironD); for (let i = 0; i < 3; i++) T.cyl(0.015, 0.19, s * (0.3 + i * 0.038), 0.017, 0.012, M.red, { axis: 'x' }); }
       hatch(T, -0.08, 0.235, 0.1, 0.09); hatch(T, -0.08, 0.235, -0.11, 0.065); antenna(T, -0.34, 0.2, -0.2, 0.42); antenna(T, -0.34, 0.2, 0.2, 0.3);
@@ -690,20 +591,6 @@ var MC = globalThis.MC || (globalThis.MC = {});
   };
 
   // ---------------------------------------------------------------- nation special troops and champions
-  const cape = (o, m, len, w) => { const k = o.k; o.S.prism([[-0.15 * k, -w * k], [-0.08 * k, -w * k], [-0.08 * k, w * k], [-0.15 * k, w * k]], (0.6 - len) * k, len * k, m, { tx: 0.8, tz: 0.55, dx: 0.06 * k }); o.B(-0.07, 0.585, 0, 0.05, 0.04, 0.22, M.team); };
-  const banner = (o) => { o.rod([-0.11, 0.45, -0.08], [-0.14, 1.12, -0.08], 0.008, M.brass); o.B(-0.141, 0.9, 0.0, 0.01, 0.17, 0.15, M.team, { b: 0 }); o.B(-0.142, 0.885, 0.0, 0.011, 0.016, 0.155, M.brass, { b: 0 }); o.ball(-0.14, 1.135, -0.08, 0.018, M.brass); };
-  Object.assign(CR, {
-    u_blight: { suit: '#474a2e', helm: 'stahl', gun: 'sprayer', pack: 'gas', plates: true, s: 1.14, coat: true, visor: 'green' },
-    c_vane: { suit: '#3d4756', helm: 'officer', gun: 'pistol', coat: true, s: 1.18, extra: (o) => { cape(o, mat('#59202a', 0.95, 0, 0, 0, 3), 0.4, 0.11); banner(o); o.rod([0.03, 0.4, -0.12], [0.3, 0.22, -0.16], 0.009, M.metal); o.B(0.03, 0.385, -0.12, 0.022, 0.05, 0.04, M.brass); for (const s of [-1, 1]) o.ball(0, 0.605, s * 0.12, 0.03, M.brass, { sy: 0.5 }); } },
-    c_roe: { suit: '#5a3524', helm: 'weld', gun: 'sprayer', pack: 'gas', plates: true, s: 1.16, extra: (o) => { for (const s of [-1, 1]) o.cyl(-0.1, 0.63, s * 0.11, 0.022, 0.16, M.ironD); for (const s of [-1, 1]) o.ball(-0.1, 0.8, s * 0.11, 0.02, M.orange); o.ball(0.43, o.gy, o.gz, 0.022, M.orange); } },
-    c_quinn: { suit: '#8a8f92', helm: 'cap', gun: 'arc', coat: true, s: 1.1, visor: 'cyan', extra: (o) => { o.B(-0.11, 0.42, 0, 0.06, 0.16, 0.13, M.steelD); o.S.torus(-0.12 * o.k, 0.7 * o.k, 0, 0.11 * o.k, 0.008 * o.k, M.cyan, { ry: Math.PI / 2 }); for (const s of [-1, 1]) { o.ball(0.02, 0.86, s * 0.17, 0.032, M.steelL, { sy: 0.6 }); o.ball(0.048, 0.86, s * 0.17, 0.012, M.cyan); o.rod([0.02, 0.86, s * 0.13], [0.02, 0.86, s * 0.22], 0.006, M.gun); } } },
-    c_marr: { suit: '#4a3a2a', helm: 'full', gun: 'twin', s: 1.14, visor: 'warm', extra: (o) => { for (const s of [-1, 1]) { o.S.prism([[-0.16 * o.k, s * 0.04 * o.k], [-0.08 * o.k, s * 0.05 * o.k], [-0.2 * o.k, s * 0.34 * o.k], [-0.27 * o.k, s * 0.33 * o.k]], 0.54 * o.k, 0.018 * o.k, M.steel); o.B(-0.22, 0.56, s * 0.3, 0.06, 0.008, 0.03, M.team); o.cyl(-0.13, 0.45, s * 0.055, 0.03, 0.15, M.gun); o.ball(-0.13, 0.43, s * 0.055, 0.025, M.orange); } o.B(0.02, 0.6, 0, 0.11, 0.03, 0.11, M.tan); o.rod([-0.04, 0.6, 0.05], [-0.19, 0.55, 0.09], 0.02, M.red); } },
-    c_korr: { suit: '#4a4844', helm: 'full', plates: true, s: 1.3, visor: 'redG', gun: 'none', extra: (o) => { o.B(0.19, 0.2, -0.13, 0.03, 0.42, 0.22, M.ironD, { b: 0.012 }); o.B(0.21, 0.44, -0.13, 0.012, 0.1, 0.1, M.team); o.B(0.208, 0.3, -0.13, 0.012, 0.03, 0.2, M.rust); o.rod([0.04, 0.3, 0.15], [0.14, 0.72, 0.17], 0.014, M.gun); o.B(0.15, 0.69, 0.17, 0.11, 0.1, 0.1, M.ironD, { b: 0.015 }); for (const s of [-1, 1]) o.S.cone(0.01 * o.k, 0.6 * o.k, s * 0.14 * o.k, 0.025 * o.k, 0.09 * o.k, M.metal); } },
-    c_sahra: { suit: '#8a7250', helm: 'none', gun: 'sniper', coat: true, s: 1.14, extra: (o) => { const veil = mat('#5a3f2c', 0.95, 0, 0, 0, 3); o.ball(-0.012, 0.69, 0, 0.065, veil, { sy: 1.12 }); o.B(0.04, 0.64, 0, 0.025, 0.04, 0.07, veil); o.B(0.052, 0.678, 0, 0.012, 0.012, 0.05, M.warm, { b: 0 }); cape(o, veil, 0.42, 0.12); o.rod([-0.06, 0.34, 0.1], [-0.22, 0.2, 0.2], 0.008, M.metal); } },
-    c_nettle: { suit: '#3c3a2a', helm: 'none', gun: 'none', coat: true, s: 1.12, extra: (o) => { const hood = mat('#2e3524', 0.98, 0, 0, 0, 3); o.ball(-0.015, 0.69, 0, 0.072, hood, { sy: 1.1 }); o.S.cone(-0.05 * o.k, 0.72 * o.k, 0, 0.045 * o.k, 0.1 * o.k, hood, { rz: 0.7 }); cape(o, hood, 0.45, 0.12); o.rod([0.05, 0.05, 0.16], [0.02, 0.9, 0.16], 0.012, M.wood); o.ball(0.02, 0.93, 0.16, 0.04, M.green); o.S.torus(0.02 * o.k, 0.93 * o.k, 0.16 * o.k, 0.055 * o.k, 0.008 * o.k, M.rust, { rx: 0.5 }); for (const s of [-1, 0, 1]) o.cyl(0.05, 0.33, s * 0.07, 0.018, 0.06, M.green); } },
-    c_hakon: { suit: '#475664', helm: 'stahl', gun: 'none', plates: true, coat: true, s: 1.32, extra: (o) => { const fur = mat('#8d857a', 1, 0, 0, 0, 3); for (let i = 0; i < 26; i++) o.ball(-0.06 + hash(i, 41) * 0.05, 0.56 + hash(i, 42) * 0.07, -0.14 + i * 0.0112, 0.032, i & 1 ? fur : mat('#6b645a', 1, 0, 0, 0, 3), { seg: 6, rows: 4 }); cape(o, mat('#2c3a4c', 0.95, 0, 0, 0, 3), 0.42, 0.13); o.rod([0.02, 0.28, 0.15], [0.22, 0.72, 0.17], 0.013, M.wood); o.S.prism([[0.19 * o.k, 0.155 * o.k], [0.34 * o.k, 0.155 * o.k], [0.34 * o.k, 0.19 * o.k], [0.19 * o.k, 0.19 * o.k]], 0.64 * o.k, 0.13 * o.k, M.ice, { tx: 0.6 }); for (const s of [-1, 1]) o.S.cone(-0.01 * o.k, 0.73 * o.k, s * 0.062 * o.k, 0.016 * o.k, 0.085 * o.k, M.white, { rx: s * 0.8 }); } },
-  });
-
   Object.assign(UNIT, {
     u_ridgeback(a) {
       const S = a.body;
@@ -792,6 +679,22 @@ var MC = globalThis.MC || (globalThis.MC = {});
   function kit(S) {
     const K = {
       pad(w, d, faction) {
+        if (faction === 'meadow') {
+          const oct = (a, b, c) => [[-a + c, -b], [a - c, -b], [a, -b + c], [a, b - c], [a - c, b], [-a + c, b], [-a, b - c], [-a, -b + c]];
+          const a = w / 2 - 0.02, b = d / 2 - 0.02, c = Math.min(a, b) * 0.34;
+          S.prism(oct(a, b, c), 0, 0.05, M.steelL, { tx: 0.97 }); S.prism(oct(a - 0.09, b - 0.09, c - 0.04), 0.05, 0.028, M.steelD);
+          for (const s of [-1, 1]) { S.box(0, 0.05, s * (b - 0.055), (a - c) * 1.7, 0.012, 0.03, M.cyan, { b: 0 }); S.box(s * (a - 0.055), 0.05, 0, 0.03, 0.012, (b - c) * 1.7, M.cyan, { b: 0 }); }
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) S.box(sx * (a - c * 0.6), 0.06, sz * (b - c * 0.6), c * 0.9, 0.018, 0.05, M.teamD, { ry: sx * sz * Math.PI / 4, b: 0 });
+          return;
+        }
+        if (faction === 'ember') {
+          S.box(0, 0, 0, w - 0.02, 0.06, d - 0.02, M.ironD, { b: 0.012 }); S.box(0, 0.05, 0, w - 0.2, 0.03, d - 0.2, M.concD, { b: 0.008 });
+          const ax = w / 2 - 0.09, az = d / 2 - 0.09;
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const x = sx * ax, z = sz * az; S.box(x, 0.05, z, 0.14, 0.24, 0.14, M.iron); S.cone(x, 0.29, z, 0.085, 0.2, M.ironD, { seg: 4 }); S.box(x, 0.2, z, 0.155, 0.035, 0.155, M.teamD); }
+          const chain = (x0, z0, x1, z1) => { const n = Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.09); for (let i = 1; i < n; i++) { const k = i / n; S.torus(x0 + (x1 - x0) * k, 0.22 - Math.sin(k * Math.PI) * 0.1, z0 + (z1 - z0) * k, 0.04, 0.01, M.gun, { ry: x0 === x1 ? Math.PI / 2 : 0, rx: i & 1 ? Math.PI / 2 : 0, seg: 4, n: 8 }); } };
+          chain(-ax, -az, ax, -az); chain(-ax, -az, -ax, az); chain(ax, -az, ax, az);
+          return;
+        }
         const base = faction === 'ember' ? M.ironD : faction === 'neutral' ? M.concD : M.steelD;
         S.box(0, 0, 0, w - 0.06, 0.07, d - 0.06, M.concD, { b: 0.025 });
         S.box(0, 0.06, 0, w - 0.22, 0.025, d - 0.22, base, { b: 0.008 });
@@ -804,6 +707,31 @@ var MC = globalThis.MC || (globalThis.MC = {});
       // block with plinth, roof cap and panel ribs
       block(x, z, w, h, d, m, y) {
         y = y == null ? 0.08 : y;
+        if (FAC === 'm') { // faceted composite shell with cut corners, bevelled shoulders and a light strip
+          const c = Math.min(w, d) * 0.2, hx = w / 2, hz = d / 2, low = h * 0.74;
+          const q = [[x - hx + c, z - hz], [x + hx - c, z - hz], [x + hx, z - hz + c], [x + hx, z + hz - c], [x + hx - c, z + hz], [x - hx + c, z + hz], [x - hx, z + hz - c], [x - hx, z - hz + c]];
+          S.prism(q, y, low, m);
+          S.prism(q, y + low, h - low, M.steelL, { tx: (w - (h - low) * 1.2) / w, tz: (d - (h - low) * 1.2) / d });
+          S.prism(q, y + 0.055, 0.028, M.cyan, { tx: 1.012 });
+          S.prism(q, y + h, 0.035, M.steelD, { tx: (w - (h - low) * 1.2 - 0.14) / w, tz: (d - (h - low) * 1.2 - 0.14) / d });
+          for (const sx of [-1, 1]) S.prism([[x + sx * hx - 0.03, z - hz * 0.5], [x + sx * hx + 0.03, z - hz * 0.5], [x + sx * hx + 0.03, z + hz * 0.3], [x + sx * hx - 0.03, z + hz * 0.3]], y, h + 0.2, M.steelL, { tx: 0.5, tz: 0.18, dz: -hz * 0.3 });
+          return;
+        }
+        if (FAC === 'e') { // brutalist block: buttressed corners, spikes, battlements, furnace slits
+          if (m === M.conc || m === M.wood) m = M.iron;
+          S.box(x, y, z, w + 0.1, 0.12, d + 0.1, M.concD);
+          S.box(x, y, z, w, h, d, m, { b: 0.015 });
+          S.box(x, y + h, z, w - 0.08, 0.035, d - 0.08, M.ironD);
+          S.box(x, y + h * 0.66, z, w + 0.03, 0.05, d + 0.03, M.rust, { b: 0 });
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+            const px = x + sx * (w / 2), pz = z + sz * (d / 2);
+            S.box(px, y, pz, 0.17, h + 0.17, 0.17, M.ironD, { b: 0.012 }); S.cone(px, y + h + 0.17, pz, 0.11, 0.26, M.iron, { seg: 4 }); S.box(px, y + h + 0.1, pz, 0.19, 0.035, 0.19, M.rust);
+          }
+          const nx = Math.max(2, Math.floor(w / 0.24)), nz = Math.max(2, Math.floor(d / 0.24));
+          for (let i = 1; i < nx; i++) S.box(x - w / 2 + i * w / nx, y + h, z - d / 2 + 0.04, 0.11, 0.13, 0.08, M.ironD);
+          for (const sx of [-1, 1]) for (let i = 1; i < nz; i++) { S.box(x + sx * (w / 2 - 0.04), y + h, z - d / 2 + i * d / nz, 0.08, 0.13, 0.11, M.ironD); if (i & 1) S.box(x + sx * (w / 2 + 0.005), y + h * 0.28, z - d / 2 + i * d / nz, 0.015, h * 0.28, 0.06, M.orange, { b: 0 }); }
+          return;
+        }
         S.box(x, y, z, w + 0.06, 0.08, d + 0.06, M.concD);
         S.box(x, y, z, w, h, d, m, { b: 0.045 });
         S.box(x, y + h, z, w - 0.1, 0.035, d - 0.1, M.roof); for (let i = 1; i < w / 0.13; i++) S.box(x - w / 2 + i * 0.13, y + h + 0.032, z, 0.018, 0.012, d - 0.16, M.roof, { b: 0 });
@@ -817,6 +745,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
         S.box(x, 0.08, z, w + 0.12, h + 0.08, 0.07, M.gun); S.box(x, 0.08, z + 0.035, w, h, 0.02, M.black, { b: 0 });
         for (let y = 0.13; y < h; y += 0.085) S.box(x, y, z + 0.05, w - 0.04, 0.035, 0.012, M.ironD, { b: 0 });
         if (glow) S.box(x, 0.09, z + 0.06, w - 0.08, 0.035, 0.012, glow, { b: 0 });
+        if (FAC === 'm') for (const s of [-1, 1]) { S.rod([x + s * (w / 2 + 0.14), 0.08, z + 0.07], [x + s * (w / 2 + 0.01), h + 0.2, z + 0.07], 0.045, M.steelL); S.rod([x + s * (w / 2 + 0.11), 0.1, z + 0.11], [x + s * (w / 2), h + 0.14, z + 0.11], 0.013, M.cyan); }
+        if (FAC === 'e') { S.torus(x, h + 0.06, z + 0.07, w / 2 + 0.05, 0.05, M.ironD, { arc: Math.PI, seg: 6, n: 14 }); for (let i = 1; i < 6; i++) S.cone(x - w / 2 + i * w / 6, h + 0.01, z + 0.07, 0.022, 0.1, M.metal, { rx: Math.PI }); S.box(x, 0.075, z + 0.1, w + 0.02, 0.02, 0.1, M.orange, { b: 0 }); }
         K.hazard(x, h + 0.16, z + 0.03, w + 0.12, 0.05);
       },
       stack(x, z, r, h, m, y) {
@@ -851,7 +781,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       S.box(-0.1, 1.16, -0.25, 0.9, 0.26, 0.7, M.steelD, { b: 0.08 }); S.box(-0.1, 1.24, 0.105, 0.78, 0.09, 0.02, M.cyan, { b: 0 });
       S.box(0, 0.64, 1.16, 2.52, 0.08, 0.04, M.team);
       K.door(-0.15, 1.15, 0.6, 0.36, M.cyan); K.windows(-0.88, 0.32, 1.16, 3, 0.16, M.cyan); K.windows(0.75, 0.32, 1.16, 3, 0.16, M.cyan);
-      K.helipad(0.82, 0.67, 0.52, 0.4); K.mast(-0.95, 0.66, 0.55, 1.1); K.flag(1.2, 0.08, 1.2, 1.0); K.vents(-0.45, 1.43, -0.45, 3);
+      K.helipad(0.82, 0.67, 0.52, 0.4); S.cyl(-0.95, 0.66, 0.55, 0.16, 1.5, M.steelL, { r2: 0.015, seg: 8 }); for (let i = 0; i < 3; i++) S.torus(-0.95, 1.05 + i * 0.34, 0.55, 0.25 - i * 0.055, 0.018, M.cyan, { rx: Math.PI / 2 }); S.ball(-0.95, 2.2, 0.55, 0.06, M.cyan); S.ball(-0.1, 1.42, -0.25, 0.42, M.steelL, { half: true, sy: 0.55, seg: 24 }); K.flag(1.2, 0.08, 1.2, 1.0); K.vents(-0.45, 1.43, -0.45, 3);
       for (const x of [-1.15, 1.15]) { S.box(x, 0.08, -0.85, 0.3, 0.95, 0.4, M.steelD, { b: 0.07 }); S.box(x, 1.02, -0.85, 0.34, 0.07, 0.44, M.team); S.box(x, 0.75, -0.64, 0.14, 0.05, 0.02, M.cyan, { b: 0 }); }
       const D = a.part('spin', [0.55, 1.55, -0.4], { speed: 1.1 }); D.cyl(0, -0.4, 0, 0.035, 0.4, M.gun); D.ball(0, 0.05, 0, 0.3, M.steelL, { half: true, rz: 2.0, sy: 0.35 }); D.rod([0, 0.02, 0], [0.24, 0.16, 0], 0.012, M.black); D.ball(0.24, 0.16, 0, 0.03, M.cyan);
     },
@@ -864,7 +794,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       S.box(0, 0.74, 1.19, 2.57, 0.09, 0.04, M.team); rivets(S, -1.15, 1.15, 0.52, 1.19, 0.16);
       K.door(0, 1.18, 0.7, 0.42, M.orange);
       S.ball(0, 0.92, 0.12, 0.2, M.team, { sz: 0.25, sy: 1.1, seg: 6, rows: 4 }); S.ball(0, 0.92, 0.17, 0.09, M.black, { sz: 0.3, seg: 6, rows: 4 });
-      K.stack(-1.05, 0.55, 0.13, 1.1, M.ironD, 0.5); K.flag(0.95, 1.7, -0.6, 0.55); K.flag(-0.95, 1.7, -0.6, 0.55);
+      K.stack(-1.05, 0.55, 0.19, 1.5, M.ironD, 0.5); K.stack(1.08, 0.5, 0.14, 1.15, M.rust, 0.5); K.flag(0.95, 1.7, -0.6, 0.55); K.flag(-0.95, 1.7, -0.6, 0.55);
       K.bags(-0.85, 1.2, 0.35, 0.16, 0.2, 2.95, 5); K.bags(0.85, 1.2, 0.35, 0.16, 0.2, 2.95, 5); K.crates(0.75, 0.2, 4, 5);
     },
     m_power(a, S, K) {
@@ -876,6 +806,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       }
       K.block(0, 0.6, 0.8, 0.28, 0.45, M.steelD); K.windows(0, 0.2, 0.83, 3, 0.18, M.cyan);
       K.pipe([-0.46, 0.86, -0.3], [0.46, 0.86, -0.3], 0.055, M.steelD); K.hazard(0, 0.085, 0.88, 1.6);
+      S.ball(0, 1.3, -0.12, 0.2, M.cyan, { seg: 18 }); for (const r of [0, Math.PI / 2]) S.torus(0, 1.3, -0.12, 0.3, 0.02, M.steelL, { ry: r }); for (const s of [-1, 1]) S.rod([s * 0.28, 0.82, -0.12], [s * 0.3, 1.32, -0.12], 0.028, M.steelL);
     },
     e_power(a, S, K) {
       K.block(-0.05, 0.3, 1.5, 0.45, 0.95, M.ironD);
@@ -907,14 +838,15 @@ var MC = globalThis.MC || (globalThis.MC = {});
     },
     m_barracks(a, S, K) {
       K.block(0, -0.1, 1.55, 0.45, 1.15, M.steel);
-      S.prism([[-0.8, -0.7], [0.8, -0.7], [0.8, 0.5], [-0.8, 0.5]], 0.53, 0.3, M.steelD, { tx: 0.85, tz: 0.35 });
-      S.box(0, 0.82, -0.1, 1.3, 0.04, 0.09, M.steelL); for (const x of [-0.45, 0, 0.45]) S.box(x, 0.56, -0.1, 0.07, 0.27, 0.92, M.team);
+      S.ball(0, 0.52, -0.1, 0.6, M.steelL, { half: true, sx: 1.25, sy: 0.72, sz: 0.9, seg: 24 });
+      for (const x of [-0.36, 0.36]) S.torus(x, 0.52, -0.1, 0.49, 0.025, M.team, { ry: Math.PI / 2, arc: Math.PI, n: 24 }); S.torus(0, 0.52, -0.1, 0.545, 0.012, M.cyan, { ry: Math.PI / 2, arc: Math.PI, n: 24 });
       K.door(0, 0.48, 0.34, 0.32, M.cyan); K.windows(-0.5, 0.27, 0.49, 2, 0.18, M.cyan); K.windows(0.5, 0.27, 0.49, 2, 0.18, M.cyan);
       K.mast(0.6, 0.7, -0.45, 0.6); K.bags(-0.5, 0.68, 0.28, 0.15, 0.25, 2.9, 4); K.bags(0.5, 0.68, 0.28, 0.15, 0.25, 2.9, 4); K.flag(-0.82, 0.08, 0.7, 0.85); K.crates(-0.85, -0.85, 4, 2);
     },
     e_barracks(a, S, K) {
       K.block(0, -0.1, 1.5, 0.42, 1.1, M.wood);
-      S.prism([[-0.85, -0.75], [0.85, -0.75], [0.85, 0.55], [-0.85, 0.55]], 0.5, 0.48, M.olive, { tx: 0.95, tz: 0.04 });
+      S.prism([[-0.85, -0.75], [0.85, -0.75], [0.85, 0.55], [-0.85, 0.55]], 0.5, 0.48, M.ironL, { tx: 0.95, tz: 0.04 });
+      for (let x = -0.7; x <= 0.71; x += 0.28) S.cone(x, 0.94, -0.1, 0.06, 0.3, M.metal, { seg: 4 });
       for (let x = -0.7; x <= 0.71; x += 0.35) { S.rod([x, 0.5, 0.57], [x, 1.0, -0.1], 0.018, M.ironD); S.rod([x, 0.5, -0.77], [x, 1.0, -0.1], 0.018, M.ironD); }
       K.door(0, 0.46, 0.34, 0.32, M.orange); K.windows(-0.48, 0.25, 0.46, 2, 0.17, M.orange); K.windows(0.48, 0.25, 0.46, 2, 0.17, M.orange);
       S.box(0, 0.56, 0.5, 0.34, 0.24, 0.03, M.team); K.stack(0.55, -0.35, 0.08, 0.6, M.ironD, 0.55);
@@ -922,8 +854,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     },
     m_factory(a, S, K) {
       K.block(0, -0.4, 2.65, 0.85, 1.75, M.steel);
-      S.prism([[-1.35, -1.3], [1.35, -1.3], [1.35, 0.5], [-1.35, 0.5]], 0.93, 0.28, M.steelD, { tx: 0.88, tz: 0.78 });
-      for (const x of [-0.75, -0.25, 0.25, 0.75]) { S.box(x, 1.22, -0.4, 0.3, 0.04, 1.05, M.steelL); S.box(x, 1.26, -0.4, 0.09, 0.012, 0.9, M.cyan, { b: 0 }); }
+      for (const x of [-0.62, 0.62]) { S.ball(x, 0.92, -0.4, 0.64, M.steelL, { half: true, sx: 0.92, sy: 0.8, sz: 1.3, seg: 24 }); S.torus(x, 0.92, -0.4, 0.645, 0.02, M.cyan, { arc: Math.PI, n: 24 }); S.box(x, 1.42, -0.4, 0.2, 0.05, 0.9, M.team); }
       K.door(0, 0.49, 1.2, 0.68, M.cyan);
       for (const s of [-1, 1]) { S.box(s * 1.05, 0.08, 0.55, 0.45, 0.9, 0.3, M.steelD, { b: 0.07 }); S.box(s * 1.05, 0.72, 0.71, 0.4, 0.1, 0.02, M.team, { b: 0 }); K.windows(s * 1.05, 0.4, 0.71, 2, 0.16, M.cyan); S.ball(s * 0.74, 0.86, 0.55, 0.05, M.orange); }
       S.box(0, 0.085, 0.98, 1.3, 0.02, 0.85, M.gun); K.hazard(-0.7, 0.11, 0.98, 0.1, 0.85); K.hazard(0.7, 0.11, 0.98, 0.1, 0.85);
@@ -972,7 +903,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
       S.box(0, 0.56, 0.83, 2.7, 0.07, 0.03, M.team); K.hazard(-0.85, 0.085, 0.93, 0.8); K.barrels(0.75, 0.3, 5);
     },
     m_depot(a, S, K) {
-      S.box(0, 0.08, 0, 2.1, 0.05, 2.1, M.gun); K.hazard(0, 0.13, -1.0, 2.1); K.hazard(0, 0.13, 1.0, 2.1);
+      S.box(0, 0.08, 0, 2.1, 0.05, 2.1, M.steelD); K.hazard(0, 0.13, -1.0, 2.1);
+      for (const z of [-0.45, 0.45]) { S.torus(0, 0.1, z, 1.08, 0.08, M.steelL, { arc: Math.PI, seg: 8, n: 28 }); S.torus(0, 0.1, z + 0.085, 1.08, 0.02, M.cyan, { arc: Math.PI, n: 28 }); } K.hazard(0, 0.13, 1.0, 2.1);
       for (const x of [-0.45, 0.45]) S.box(x, 0.13, 0, 0.18, 0.025, 1.8, M.black); for (let z = -0.8; z <= 0.81; z += 0.2) S.box(0, 0.13, z, 0.6, 0.012, 0.035, M.metal, { b: 0 });
       S.box(0, 0.14, 0, 0.7, 0.008, 0.1, M.team, { b: 0 });
       for (const [x, z] of [[-1.15, -1.05], [1.15, -1.05], [-1.15, 1.05], [1.15, 1.05]]) { S.box(x, 0.08, z, 0.2, 0.65, 0.2, M.steel); S.box(x, 0.72, z, 0.25, 0.05, 0.25, M.team); S.ball(x, 0.82, z, 0.05, M.orange); }
@@ -1160,14 +1092,24 @@ var MC = globalThis.MC || (globalThis.MC = {});
   };
 
   function wallModel(a, S, iron) {
-    const col = iron ? mat('#6e5a4a', 0.85, 0.3) : M.conc;
-    S.box(0, 0, 0, 0.62, 0.55, 0.62, col, { b: 0.08 }); S.box(0, 0.55, 0, 0.5, 0.09, 0.5, iron ? M.ironD : M.concD); S.box(0, 0.64, 0, 0.2, 0.03, 0.4, M.team);
-    if (iron) for (const s of [-1, 1]) { rivets(S, -0.2, 0.2, 0.4, s * 0.31, 0.13); S.cone(s * 0.15, 0.64, 0, 0.04, 0.15, M.metal); }
-    else for (let i = 0; i < 7; i++) S.torus(-0.24 + i * 0.08, 0.72, 0, 0.065, 0.007, M.gun, { ry: Math.PI / 2 + 0.4, seg: 4, n: 12 });
+    if (iron) { // tall riveted slab with a spike crown
+      S.box(0, 0, 0, 0.6, 0.66, 0.6, M.ironD, { b: 0.03 }); S.box(0, 0.66, 0, 0.68, 0.09, 0.68, M.iron); S.box(0, 0.75, 0, 0.3, 0.1, 0.3, M.ironD); S.box(0, 0.85, 0, 0.22, 0.02, 0.4, M.team);
+      for (const x of [-1, 1]) for (const z of [-1, 1]) S.cone(x * 0.25, 0.75, z * 0.25, 0.06, 0.24, M.metal, { seg: 4 });
+      for (const s of [-1, 1]) { rivets(S, -0.2, 0.2, 0.5, s * 0.31, 0.13); S.box(0, 0.16, s * 0.3, 0.22, 0.17, 0.02, M.orange, { b: 0 }); for (const x of [-0.06, 0, 0.06]) S.box(x, 0.15, s * 0.315, 0.022, 0.19, 0.014, M.ironD, { b: 0 }); }
+      return;
+    }
+    const oct = [[-0.3, -0.14], [-0.14, -0.3], [0.14, -0.3], [0.3, -0.14], [0.3, 0.14], [0.14, 0.3], [-0.14, 0.3], [-0.3, 0.14]];
+    S.prism(oct, 0, 0.3, M.steelL, { tx: 0.82 }); S.prism(oct, 0.3, 0.06, M.cyan, { tx: 0.66 }); S.prism(oct, 0.36, 0.2, M.steelL, { tx: 0.45 }); S.box(0, 0.56, 0, 0.16, 0.04, 0.22, M.team);
   }
   function wallArm(a, S, iron) {
-    const col = iron ? mat('#6e5a4a', 0.85, 0.3) : M.conc;
-    S.box(0.34, 0, 0, 0.34, 0.45, 0.42, col); S.box(0.34, 0.45, 0, 0.34, 0.06, 0.3, iron ? M.ironD : M.concD); S.box(0.34, 0.3, 0.215, 0.34, 0.035, 0.012, iron ? M.rust : M.concD, { b: 0 }); S.box(0.34, 0.3, -0.215, 0.34, 0.035, 0.012, iron ? M.rust : M.concD, { b: 0 });
+    if (iron) {
+      S.box(0.34, 0, 0, 0.34, 0.52, 0.36, M.ironD, { b: 0.012 }); S.box(0.34, 0.52, 0, 0.34, 0.07, 0.44, M.iron);
+      for (const x of [0.23, 0.34, 0.45]) S.cone(x, 0.59, 0, 0.04, 0.18, M.metal, { seg: 4 });
+      for (const s of [-1, 1]) S.box(0.34, 0.32, s * 0.19, 0.34, 0.045, 0.02, M.rust, { b: 0 });
+      return;
+    }
+    S.prism([[0.17, -0.2], [0.51, -0.2], [0.51, 0.2], [0.17, 0.2]], 0, 0.3, M.steelL, { tx: 1, tz: 0.45 });
+    S.box(0.34, 0.3, 0, 0.34, 0.055, 0.1, M.cyan, { b: 0 }); S.box(0.34, 0.355, 0, 0.34, 0.03, 0.13, M.steelL);
   }
 
   // ---------------------------------------------------------------- scenery, props, debris
@@ -1288,24 +1230,251 @@ var MC = globalThis.MC || (globalThis.MC = {});
     for (let i = 0; i < 18; i++) S.box((R(i + 20) - 0.5) * (w - 0.2), 0.08, (R(i + 40) < 0.5 ? -1 : 1) * (z0 - R(i + 60) * 0.1), 0.02 + R(i + 80) * 0.05, 0.015 + R(i + 90) * 0.03, 0.02 + R(i + 100) * 0.05, i & 1 ? M.concD : M.rust, { ry: i });
   }
 
+  // ---------------------------------------------------------------- faction styling
+  // Silhouette pass over the finished model. Vanguard Pact: swept, faceted, cyan light. Iron Dominion: stacks, spikes, chains, furnace light.
+  const LAMP = {};
+  const lamp = (c) => LAMP[c] || (LAMP[c] = mat(c, 0.4, 0, 1.5));
+  function boundsOf(G) {
+    const b = { x0: 1e9, x1: -1e9, y1: 0, z0: 1e9, z1: -1e9 }, p = G.pos;
+    for (let i = 0; i < p.length; i += 3) {
+      b.x0 = Math.min(b.x0, p[i]); b.x1 = Math.max(b.x1, p[i]); b.y1 = Math.max(b.y1, p[i + 1]);
+      b.z0 = Math.min(b.z0, p[i + 2]); b.z1 = Math.max(b.z1, p[i + 2]);
+    }
+    return b;
+  }
+  // height of the highest surface above (x, z), so fittings sit on whatever shape is there
+  function topAt(G, x, z, floor) {
+    const p = G.pos;
+    let top = floor || 0;
+    for (let i = 0; i < p.length; i += 9) {
+      const ax = p[i], az = p[i + 2], bx = p[i + 3], bz = p[i + 5], cx = p[i + 6], cz = p[i + 8];
+      const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      if (Math.abs(d) < 1e-9) continue;
+      const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d, v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d;
+      if (u < 0 || v < 0 || u + v > 1) continue;
+      top = Math.max(top, u * p[i + 1] + v * p[i + 4] + (1 - u - v) * p[i + 7]);
+    }
+    return top;
+  }
+  const NO_DRESS = /drone|squid|_sub$|zeppelin|_jet$|eagle|petrel|ridgeback/;
+  function factionDress(a, id, d) {
+    if (d.kind !== 'unit' || (d.cat !== 'vehicle' && d.cat !== 'naval') || NO_DRESS.test(id)) return;
+    const S = a.body, b = boundsOf(S.G);
+    const len = b.x1 - b.x0, w = b.z1 - b.z0, xr = b.x0 + len * 0.1, ship = d.cat === 'naval';
+    if (FAC === 'e') {
+      for (const s of [-1, 1]) {
+        const z = s * w * 0.27, y = topAt(S.G, xr, z, 0.2) - 0.05, h = ship ? 0.42 : 0.34;
+        S.cyl(xr, y, z, 0.06, h, M.ironD, { r2: 0.05, seg: 8 }); S.cyl(xr, y + h * 0.62, z, 0.068, 0.035, M.rust, { seg: 8 });
+        S.cyl(xr, y + h, z, 0.075, 0.045, M.black, { seg: 8 }); S.cyl(xr, y + h + 0.046, z, 0.042, 0.006, M.orange, { seg: 8 });
+        for (let i = 0; i < 3; i++) S.cone(b.x0 + len * (0.3 + i * 0.2), 0.2, s * (w / 2 - 0.03), 0.035, 0.12, M.metal, { rx: s * Math.PI / 2 });
+        for (let i = 0; i < 7; i++) S.torus(b.x0 + len * 0.18 + i * len * 0.095, 0.15 - Math.sin(i / 6 * Math.PI) * 0.05, s * (w / 2 + 0.012), 0.033, 0.008, M.gun, { rx: i & 1 ? 0.9 : 0, seg: 4, n: 8 });
+      }
+      for (const z of [-0.3, -0.1, 0.1, 0.3]) S.cone(b.x1 - 0.04, 0.13, z * w, 0.035, 0.15, M.metal, { rz: -Math.PI / 2 });
+    } else {
+      for (const s of [-1, 1]) {
+        const z = s * w * 0.34, y = topAt(S.G, xr + 0.08, z, 0.16) - 0.03;
+        S.prism([[xr - 0.02, z - 0.016], [xr + 0.26, z - 0.016], [xr + 0.26, z + 0.016], [xr - 0.02, z + 0.016]], y, ship ? 0.3 : 0.24, M.steelL, { tx: 0.3, tz: 1, dx: -0.15 });
+        S.box(xr - 0.06, y + (ship ? 0.3 : 0.24), z, 0.09, 0.022, 0.036, M.cyan, { b: 0 });
+        S.box(b.x0 + len * 0.45, 0.1, s * (w / 2 + 0.004), len * 0.62, 0.022, 0.012, M.cyan, { b: 0 });
+      }
+      S.prism([[b.x1 - 0.14, -w * 0.3], [b.x1 + 0.13, -0.025], [b.x1 + 0.13, 0.025], [b.x1 - 0.14, w * 0.3]], 0.09, 0.09, M.steelL, { tx: 0.6, dx: -0.06 });
+    }
+  }
+  // Vanguard vehicles ride on repulsors instead of tracks and wheels
+  function hover(S, len, gap, h, w) {
+    for (const s of [-1, 1]) {
+      const z = s * gap, o = (dz) => z + s * dz;
+      const q = [[-len * 0.52, o(-w * 0.5)], [len * 0.34, o(-w * 0.5)], [len * 0.6, o(0)], [len * 0.4, o(w * 0.72)], [-len * 0.42, o(w * 0.72)], [-len * 0.52, o(w * 0.4)]];
+      S.prism(q, 0.05, h * 0.45, M.steelD, { tx: 1.04 });
+      S.prism(q, 0.05 + h * 0.45, h * 0.4, M.steelL, { tx: 0.84, tz: 0.66 });
+      S.box(-len * 0.02, 0.025, o(w * 0.42), len * 0.82, 0.026, w * 0.34, M.cyan, { b: 0 });
+      S.cyl(-len * 0.54, 0.05 + h * 0.45, z, h * 0.3, 0.05, M.gun, { axis: 'x' }); S.cyl(-len * 0.575, 0.05 + h * 0.45, z, h * 0.2, 0.012, M.cyan, { axis: 'x' });
+    }
+  }
+  function repulsors(S, xs, gap, r) {
+    for (const x of xs) for (const s of [-1, 1]) {
+      const z = s * (gap + 0.03);
+      S.cyl(x, 0.05, z, r * 1.05, r * 0.8, M.steelL, { r2: r * 0.8, seg: 16 }); S.torus(x, 0.07, z, r * 1.02, 0.018, M.cyan, { rx: Math.PI / 2, n: 20 });
+      S.cyl(x, 0.05 + r * 0.8, z, r * 0.5, 0.02, M.cyan, { seg: 12 }); S.box(x, r * 0.55, s * gap * 0.7, r * 0.7, r * 0.45, gap * 0.6, M.steelD);
+    }
+  }
+
+  // ---------------------------------------------------------------- nation styling
+  // paint patterns live in the shader (picked by idx); the shapes here give each nation its own outline
+  const NATION_LOOK = {
+    skarn: { idx: 1, lamp: '#b78cff', trim: '#56663f', field: '#e8e4d8', mark: '#3d4a2c' },
+    caldera: { idx: 2, lamp: '#ff5a10', trim: '#9c2e14', field: '#1b1512', mark: '#ff8a20' },
+    norvale: { idx: 3, lamp: '#4a9dff', trim: '#1d3a78', field: '#1d3a78', mark: '#eef4ff' },
+    meridian: { idx: 4, lamp: '#28f0d0', trim: '#0e8c86', field: '#f2f6f0', mark: '#0b7a78' },
+    varkos: { idx: 5, lamp: '#ff2a18', trim: '#7c1410', field: '#7c1410', mark: '#d8c8a8' },
+    ashkar: { idx: 6, lamp: '#ffb020', trim: '#c9933f', field: '#e0b465', mark: '#5a2a10' },
+    hollowmere: { idx: 7, lamp: '#8cff20', trim: '#47601c', field: '#1d2b14', mark: '#a8e838' },
+    tundrak: { idx: 8, lamp: '#8fe4ff', trim: '#dfeef6', field: '#e8f4fa', mark: '#1f4a70' },
+  };
+  const NM = {};
+  const natMats = (n) => NM[n] || (NM[n] = { trim: mat(NATION_LOOK[n].trim, 0.8, 0.05, 0, 0, 5), field: mat(NATION_LOOK[n].field, 0.7, 0.05, 0.08, 0, 5), mark: mat(NATION_LOOK[n].mark, 0.7, 0.05, 0.12, 0, 5), lamp: lamp(NATION_LOOK[n].lamp) });
+  const IVORY = mat('#d8cfb2', 0.6, 0, 0, 0, 5), SNOW = mat('#e4eef4', 0.85, 0, 0.05, 0, 5), FUR = mat('#c9c2b2', 1, 0, 0, 0, 5), REED = mat('#8a8a3a', 0.95, 0, 0, 0, 5), SLATE = mat('#565c68', 0.9, 0.05, 0, 0, 2);
+  // flat badge lying on a deck or roof; r = radius. Every nation has its own outline and symbol.
+  function badge(S, n, x, y, z, r) {
+    const N = natMats(n), Y = y + 0.008;
+    const poly = (pts, m, h, yy) => S.prism(pts.map((p) => [x + p[0] * r, z + p[1] * r]), yy == null ? Y + 0.012 : yy, h || 0.008, m);
+    const ring = (k, rot) => Array.from({ length: k }, (_, i) => [Math.cos(i / k * TAU + rot), Math.sin(i / k * TAU + rot)]);
+    const plate = { skarn: ring(3, 0), caldera: ring(10, 0), norvale: ring(4, 0), meridian: ring(16, 0), varkos: ring(4, Math.PI / 4), ashkar: ring(12, 0), hollowmere: ring(6, 0), tundrak: ring(8, Math.PI / 8) }[n];
+    const k = n === 'skarn' || n === 'norvale' ? 1.3 : 1.08;
+    poly(plate.map((p) => [p[0] * k, p[1] * k]), N.field, 0.012, Y);
+    if (n === 'skarn') { poly([[0.55, 0], [-0.35, -0.6], [-0.35, 0.05]], N.mark); poly([[0.2, 0.15], [-0.35, -0.1], [-0.35, 0.65]], N.mark); }
+    else if (n === 'caldera') { poly([[0.8, 0], [0, -0.42], [-0.6, 0], [0, 0.42]], N.mark); poly([[0.2, -0.55], [-0.2, -0.15], [-0.45, -0.55]], N.mark); poly([[0.2, 0.55], [-0.2, 0.15], [-0.45, 0.55]], N.mark); }
+    else if (n === 'norvale') { poly([[1.05, 0], [0, -0.22], [-1.05, 0], [0, 0.22]], N.mark); poly([[0, -1.05], [0.22, 0], [0, 1.05], [-0.22, 0]], N.mark); }
+    else if (n === 'meridian') { for (const dx of [-0.42, 0.18]) poly([[dx + 0.5, 0], [dx, -0.75], [dx - 0.05, -0.45], [dx + 0.2, 0], [dx - 0.05, 0.45], [dx, 0.75]], N.mark); }
+    else if (n === 'varkos') { poly([[-0.55, -0.5], [0.15, -0.5], [0.15, 0.5], [-0.55, 0.5]], N.mark); for (const q of [-0.38, 0, 0.38]) poly([[0.15, q - 0.13], [0.55, q - 0.13], [0.55, q + 0.13], [0.15, q + 0.13]], N.mark); }
+    else if (n === 'ashkar') { poly(ring(8, 0).map((p) => [p[0] * 0.42, p[1] * 0.42]), N.mark); for (let i = 0; i < 6; i++) { const t = i * TAU / 6; poly([[Math.cos(t) * 0.95, Math.sin(t) * 0.95], [Math.cos(t + 0.4) * 0.5, Math.sin(t + 0.4) * 0.5], [Math.cos(t - 0.4) * 0.5, Math.sin(t - 0.4) * 0.5]], N.mark); } }
+    else if (n === 'hollowmere') { poly([[0.8, 0], [0.05, -0.48], [-0.4, -0.38], [-0.6, 0], [-0.4, 0.38], [0.05, 0.48]], N.mark); }
+    else { for (let i = 0; i < 3; i++) { const t = i * TAU / 6, c = Math.cos(t), s = Math.sin(t); poly([[c * 0.95 - s * 0.12, s * 0.95 + c * 0.12], [-c * 0.95 - s * 0.12, -s * 0.95 + c * 0.12], [-c * 0.95 + s * 0.12, -s * 0.95 - c * 0.12], [c * 0.95 + s * 0.12, s * 0.95 - c * 0.12]], N.mark); } }
+  }
+  // the roof or deck fitting that gives a nation its outline
+  function rig(S, n, x, y, z, k) {
+    const N = natMats(n), X = (v) => x + v * k, Y = (v) => y + v * k, Z = (v) => z + v * k;
+    const scaled = (o) => (o && o.r2 != null ? Object.assign({}, o, { r2: o.r2 * k }) : o);
+    const bx = (a, b, c, sx, sy, sz, m, o) => S.box(X(a), Y(b), Z(c), sx * k, sy * k, sz * k, m, o);
+    const rod = (p, q, r, m, o) => S.rod([X(p[0]), Y(p[1]), Z(p[2])], [X(q[0]), Y(q[1]), Z(q[2])], r * k, m, scaled(o));
+    const cyl = (a, b, c, r, h, m, o) => S.cyl(X(a), Y(b), Z(c), r * k, h * k, m, scaled(o));
+    const ball = (a, b, c, r, m, o) => S.ball(X(a), Y(b), Z(c), r * k, m, Object.assign({ seg: 10, rows: 7 }, o));
+    if (n === 'skarn') { // mountain: snow-capped crags and a long-sight mast
+      for (const [a, c, r, h] of [[0, 0, 0.12, 0.34], [0.13, 0.08, 0.08, 0.2], [-0.11, -0.08, 0.08, 0.23]]) { cyl(a, -0.02, c, r, h, SLATE, { r2: 0.012, seg: 4 }); cyl(a, h * 0.62 - 0.02, c, r * 0.43, h * 0.4, SNOW, { r2: 0.002, seg: 4 }); }
+      rod([-0.06, 0, 0.11], [-0.06, 0.55, 0.11], 0.012, M.gun); bx(-0.04, 0.53, 0.11, 0.14, 0.07, 0.07, N.trim); ball(0.04, 0.565, 0.11, 0.026, N.lamp);
+    } else if (n === 'caldera') { // volcanic: an open crucible ringed with black fins
+      cyl(0, -0.02, 0, 0.14, 0.13, M.black, { r2: 0.11, seg: 10 }); cyl(0, 0.11, 0, 0.095, 0.014, N.lamp, { seg: 10 });
+      for (let i = 0; i < 5; i++) { const t = i * TAU / 5, c = Math.cos(t), s = Math.sin(t); rod([c * 0.12, 0.02, s * 0.12], [c * 0.2, 0.19, s * 0.2], 0.03, N.trim, { r2: 0.02 }); rod([c * 0.2, 0.19, s * 0.2], [c * 0.1, 0.34, s * 0.1], 0.02, M.black, { r2: 0.004 }); }
+      ball(0, 0.16, 0, 0.055, lamp('#ffb030'), { sy: 1.5 });
+    } else if (n === 'norvale') { // northern yards: a great cog and blue beacons
+      rod([0, 0, 0], [0, 0.16, 0], 0.03, M.gun);
+      S.torus(X(0), Y(0.27), Z(0), 0.15 * k, 0.035 * k, M.white, { ry: 0.6, seg: 8, n: 20 });
+      for (let i = 0; i < 8; i++) { const t = i * TAU / 8, c = Math.cos(t), s = Math.sin(t); bx(c * 0.157, 0.242 + s * 0.19, -c * 0.107, 0.056, 0.056, 0.056, M.white, { ry: 0.6 }); }
+      ball(0, 0.27, 0, 0.055, N.lamp); for (const s of [-1, 1]) { rod([-0.14, 0, s * 0.12], [-0.14, 0.2, s * 0.12], 0.02, M.white); ball(-0.14, 0.22, s * 0.12, 0.035, N.lamp); }
+    } else if (n === 'meridian') { // island navy: a tall swept sail and life rings
+      rod([0.04, 0, 0], [0.04, 0.62, 0], 0.012, M.white);
+      S.prism([[X(-0.26), Z(-0.008)], [X(0.03), Z(-0.008)], [X(0.03), Z(0.008)], [X(-0.26), Z(0.008)]], Y(0.12), 0.48 * k, N.mark, { tx: 0.04, tz: 1, dx: 0.13 * k });
+      S.prism([[X(0.05), Z(-0.008)], [X(0.22), Z(-0.008)], [X(0.22), Z(0.008)], [X(0.05), Z(0.008)]], Y(0.1), 0.38 * k, N.field, { tx: 0.05, tz: 1, dx: -0.08 * k });
+      for (const s of [-1, 1]) S.torus(X(-0.08), Y(0.05), Z(s * 0.14), 0.07 * k, 0.026 * k, M.red, { rx: Math.PI / 2, seg: 6, n: 14 });
+      ball(0.04, 0.64, 0, 0.032, N.lamp);
+    } else if (n === 'varkos') { // fortress: a battlemented keep
+      bx(0, -0.02, 0, 0.26, 0.17, 0.26, SLATE); bx(0, 0.15, 0, 0.31, 0.05, 0.31, N.trim);
+      for (const a of [-1, 1]) for (const c of [-1, 1]) bx(a * 0.115, 0.2, c * 0.115, 0.08, 0.11, 0.08, SLATE);
+      bx(0.134, 0.03, 0, 0.012, 0.08, 0.05, N.lamp, { b: 0 }); rod([0, 0.2, 0], [0, 0.46, 0], 0.01, M.gun); bx(-0.08, 0.35, 0, 0.15, 0.11, 0.012, N.field, { b: 0 });
+    } else if (n === 'ashkar') { // desert: a striped awning and water skins
+      for (const a of [-1, 1]) for (const c of [-1, 1]) rod([a * 0.16, -0.02, c * 0.15], [a * 0.16, 0.22 + (a > 0 ? 0.05 : 0), c * 0.15], 0.01, M.wood);
+      for (let i = 0; i < 5; i++) bx(-0.152 + i * 0.076, 0.215 + i * 0.012, 0, 0.078, 0.022, 0.38, i & 1 ? N.trim : N.field, { b: 0, rz: 0.15 });
+      for (let i = 0; i < 5; i++) S.cone(X(-0.152 + i * 0.076), Y(0.2), Z(0.19), 0.032 * k, 0.07 * k, i & 1 ? N.trim : N.field, { rx: Math.PI, seg: 4 });
+      ball(0, 0.06, 0, 0.09, N.trim, { sx: 1.3, sy: 0.7 }); ball(0.16, 0.31, 0.15, 0.028, N.lamp);
+    } else if (n === 'hollowmere') { // marsh: glowing chemical flasks and reeds
+      for (const [a, c, r, h] of [[0.02, 0.05, 0.085, 0.17], [-0.12, -0.09, 0.065, 0.24], [0.1, -0.11, 0.05, 0.12]]) { cyl(a, -0.02, c, r, h, N.lamp, { seg: 10 }); cyl(a, h - 0.02, c, r * 1.12, 0.035, M.ironD, { seg: 10 }); ball(a, h + 0.015, c, r * 0.6, M.ironD, { half: true }); cyl(a, h * 0.4, c, r * 1.08, 0.02, M.ironD, { seg: 10 }); }
+      rod([-0.12, 0.24, -0.09], [0.02, 0.22, 0.05], 0.016, M.rubber);
+      for (let i = 0; i < 7; i++) { const t = i * 2.3, c = Math.cos(t) * 0.04, s = Math.sin(t) * 0.04; rod([-0.14 + c, 0, 0.13 + s], [-0.14 + c * 3, 0.24 + (i % 3) * 0.08, 0.13 + s * 3], 0.008, REED, { r2: 0.003 }); }
+    } else { // frost: great tusks and shards of ice
+      for (const s of [-1, 1]) { const P = [[-0.06, 0, s * 0.11], [0.02, 0.13, s * 0.24], [0.15, 0.24, s * 0.26], [0.27, 0.38, s * 0.17]]; rod(P[0], P[1], 0.048, IVORY, { r2: 0.038 }); rod(P[1], P[2], 0.038, IVORY, { r2: 0.026 }); rod(P[2], P[3], 0.026, IVORY, { r2: 0.002 }); }
+      for (const [a, c, h, t] of [[-0.05, 0, 0.34, 0], [-0.13, 0.06, 0.22, 0.45], [-0.1, -0.08, 0.2, -0.5]]) S.cone(X(a), Y(-0.02), Z(c), 0.06 * k, h * k, M.ice, { rx: t, seg: 5 });
+    }
+  }
+  // standard with a shaped cloth: long triangle, twin tail, square, and so on
+  function standard(S, n, x, y, z, h) {
+    const N = natMats(n), top = y + h;
+    S.rod([x, y, z], [x, top, z], 0.018, M.metal); S.ball(x, top + 0.02, z, 0.035, N.lamp, { seg: 8, rows: 6 });
+    // flat cloth as a fan from the pole, one face each side
+    const cloth = (pts, m, dz) => {
+      for (const s of [1, -1]) S.G.face(pts.map((p) => [x + p[0], top - p[1], z + dz + s * 0.008]), [x + 0.15, top - 0.2, z + dz], new THREE.Matrix4(), m);
+    };
+    const shape = {
+      skarn: [[0, 0.02], [0.46, 0.2], [0, 0.4]], caldera: [[0, 0.02], [0.4, 0.02], [0.28, 0.18], [0.44, 0.34], [0.2, 0.3], [0, 0.44]],
+      norvale: [[0, 0.02], [0.34, 0.02], [0.34, 0.42], [0, 0.42]], meridian: [[0, 0.02], [0.5, 0.06], [0.36, 0.15], [0.5, 0.24], [0, 0.28]],
+      varkos: [[0, 0.02], [0.28, 0.02], [0.28, 0.6], [0.14, 0.5], [0, 0.6]], ashkar: [[0, 0.02], [0.44, 0.1], [0.3, 0.2], [0.52, 0.36], [0, 0.3]],
+      hollowmere: [[0, 0.02], [0.3, 0.02], [0.3, 0.3], [0.22, 0.48], [0.16, 0.3], [0.08, 0.44], [0, 0.34]], tundrak: [[0, 0.02], [0.38, 0.02], [0.38, 0.32], [0.19, 0.52], [0, 0.32]],
+    }[n];
+    cloth(shape, N.field, 0);
+    const mk = n === 'norvale' || n === 'varkos' || n === 'hollowmere' ? [[0.13, 0.07], [0.22, 0.17], [0.13, 0.27], [0.04, 0.17]] : [[0.05, 0.12], [0.2, 0.12], [0.2, 0.23], [0.05, 0.23]];
+    for (const dz of [0.012, -0.012]) cloth(mk, N.mark, dz);
+  }
+  // the owner's colours, large enough to read over any paint
+  function teamFlag(S, x, y, z, h) { S.rod([x, y, z], [x, y + h, z], 0.018, M.metal); S.ball(x, y + h, z, 0.03, M.brass); S.box(x + 0.24, y + h - 0.32, z, 0.46, 0.3, 0.014, M.team, { b: 0 }); }
+  function nationDress(a, key, d, n) {
+    const N = natMats(n), S = a.body;
+    if (key.startsWith('wallpost')) { const y = FAC === 'e' ? 0.86 : 0.6; S.box(0, y, 0, 0.14, 0.05, 0.14, N.trim); S.ball(0, y + 0.08, 0, 0.045, N.lamp, { seg: 8, rows: 6 }); return; }
+    if (!d || d.champion) return;
+    if (d.kind === 'unit') {
+      const air = d.cat === 'air', turret = a.parts.find((p) => p.kind === 'turret'), b = boundsOf(S.G);
+      if (turret) {
+        const tb = boundsOf(turret.G), x = tb.x0 * 0.3, r = clamp((tb.z1 - tb.z0) * 0.27, 0.085, 0.16);
+        badge(shapes(turret.G), n, x, topAt(turret.G, x, 0, 0.1), 0, r);
+      } else if (!air) badge(S, n, 0.02, topAt(S.G, 0.02, 0, 0.2), 0, 0.14);
+      if (air) {
+        const zep = key === 'e_zeppelin', x = zep ? 0.3 : -0.14, z = zep ? 0 : (b.z1 - b.z0) * 0.28;
+        for (const s of zep ? [1] : [-1, 1]) badge(S, n, x, topAt(S.G, x, s * z, 0.1), s * z, zep ? 0.22 : 0.11);
+        for (const s of [-1, 1]) S.ball(-0.2, zep ? 0.55 : 0.12, s * (b.z1 - 0.05), 0.035, N.lamp, { seg: 8, rows: 6 });
+        return;
+      }
+      if (key === 'e_drone') return;
+      const x = b.x0 + (b.x1 - b.x0) * 0.2, k = clamp(d.radius * 1.9, 0.75, d.cat === 'naval' ? 1.5 : 1.15);
+      rig(S, n, x, topAt(S.G, x, 0, 0.2), 0, k);
+      for (const s of [-1, 1]) S.box(0.02, topAt(S.G, 0.02, s * b.z1 * 0.7, 0.1) - 0.004, s * b.z1 * 0.7, 0.34, 0.034, 0.09, M.team, { b: 0 });
+      return;
+    }
+    if (d.faction === 'neutral') return;
+    const w = d.size[0], h = d.size[1];
+    if (w < 2) { // small defences: a pennant and posts on the plinth
+      standard(S, n, -0.36, 0.05, -0.34, 0.85); badge(S, n, 0.02, topAt(S.G, 0.02, 0.34, 0.06), 0.34, 0.1);
+      for (const s of [-1, 1]) S.box(s * 0.36, 0.06, 0.36, 0.09, 0.14, 0.09, N.trim);
+      return;
+    }
+    const rx = -w * 0.22, rz = -h * 0.18;
+    rig(S, n, rx, topAt(S.G, rx, rz, 0.08), rz, FAC === 'm' ? 2.1 : 1.6);
+    badge(S, n, w * 0.17, topAt(S.G, w * 0.17, h * 0.08, 0.1), h * 0.08, 0.24);
+    if (!d.water) {
+      standard(S, n, -w / 2 + 0.14, 0.08, h / 2 - 0.14, 1.35); teamFlag(S, w / 2 - 0.55, 0.08, h / 2 - 0.1, 1.25);
+      S.box(-w * 0.04, 0.07, h / 2 - 0.08, w * 0.56, 0.07, 0.13, M.team, { b: 0.012 });
+      rig(S, n, w / 2 - 0.3, 0.09, -h / 2 + 0.32, 0.9); rig(S, n, -w / 2 + 0.28, 0.09, 0.1, 0.7);
+    } else for (const s of [-1, 1]) standard(S, n, s * 1.13 - 0.1, 0.25, 1.1, 1.1);
+    for (const s of [-1, 1]) S.box(s * (w / 2 - 0.07), 0.07, 0, 0.11, 0.07, h * 0.55, M.team, { b: 0.012 });
+  }
+  // stamp the nation's paint index on every paintable vertex (read by the shader)
+  function paint(parts, d, n) {
+    const big = d && d.kind === 'building', idx = (NATION_LOOK[n].idx + (big ? 8 : 0)) * 16, ground = big ? 0.1 : -9;
+    for (const p of parts) {
+      const G = p.G, K = G.kind;
+      for (let i = 0; i < K.length; i++) if ((K[i] === 0 || K[i] === 1 || K[i] === 3 || K[i] === 9 || K[i] === 10) && G.pos[i * 3 + 1] + p.pivot[1] > ground) K[i] += idx;
+    }
+  }
+  // model key for a def or wall piece as owned by a nation
+  function vid(id, nation) {
+    if (!nation || !NATION_LOOK[nation]) return id;
+    const d = MC.DEFS[id];
+    if (d ? d.faction === 'neutral' : id.indexOf('wall') !== 0) return id;
+    return id + '@' + nation;
+  }
+
   const cache = new Map();
-  // lazily built model for any def id or prop name
-  function model(id) {
-    let m = cache.get(id);
+  // lazily built model for any def id or prop name; 'id@nation' is that nation's variant
+  function model(key) {
+    let m = cache.get(key);
     if (m) return m;
+    const lo = key.endsWith('~'), k0 = lo ? key.slice(0, -1) : key, hs = k0.indexOf('#'), variant = hs < 0 ? 0 : +k0.slice(hs + 1), k1 = hs < 0 ? k0 : k0.slice(0, hs);
+    const at = k1.indexOf('@'), id = at < 0 ? k1 : k1.slice(0, at), nation = at < 0 ? '' : k1.slice(at + 1);
     const d = MC.DEFS[id];
     m = makeModel((a) => {
       const S = a.body;
+      const f = d ? d.faction : /^wall.*:e$/.test(id) ? 'ember' : /^wall/.test(id) ? 'meadow' : '';
+      FAC = f === 'meadow' ? 'm' : f === 'ember' ? 'e' : '';
       if (id === 'wallpost:e' || id === 'wallpost:m') wallModel(a, S, id.endsWith('e'));
       else if (id === 'wallarm:e' || id === 'wallarm:m') wallArm(a, S, id.endsWith('e'));
-      else if (CR[id]) (CR[id].quad ? dogModel : soldierModel)(a, CR[id]);
+      else if (CR[id]) (CR[id].quad ? FIG.dog : FIG.soldier)(a, Object.assign({ nation, variant, lo, faction: d ? d.faction : 'meadow', champ: !!(d && d.champion) }, CR[id]), id);
       else if (UNIT[id]) UNIT[id](a);
       else if (BUILD[id]) { const K = kit(S); if (!(d.water || d.size[0] === 1 || /depot|bunker/.test(id))) K.pad(d.size[0], d.size[1], d.faction); BUILD[id](a, S, K); if (!d.water && d.role !== 'wall') dress(S, K, d, id); }
       else if (PROP[id]) PROP[id](a, S);
       else if (d && d.kind === 'building') { const K = kit(S); K.pad(d.size[0], d.size[1], d.faction); K.block(0, 0, d.size[0] * 0.75, 0.7, d.size[1] * 0.7, M.conc); S.box(0, 0.8, 0, d.size[0] * 0.5, 0.05, 0.2, M.team); }
       else { S.box(0, 0.05, 0, 0.7, 0.3, 0.45, M.iron); S.box(0, 0.35, 0, 0.3, 0.1, 0.3, M.team); }
+      if (d && !CR[id]) factionDress(a, id, d);
+      if (nation && !CR[id]) { nationDress(a, id, d, nation); if (!(d && d.champion)) paint(a.parts, d, nation); }
+      FAC = '';
     });
-    cache.set(id, m);
+    cache.set(key, m);
     return m;
   }
 
@@ -1386,10 +1555,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
       Object.assign(sh.uniforms, u, maps);
       sh.vertexShader = 'attribute vec3 aCol; attribute vec4 aAux; attribute vec3 aAnim; attribute float aKind; attribute vec3 iTeam; attribute vec4 iState; uniform float uTime;\n' +
         'varying vec3 vCol; varying vec4 vAux; varying vec3 vTeam; varying vec4 vState; varying vec3 vObj; varying vec3 vObjN; varying vec3 vWp; varying float vKind;\n' +
+        'attribute vec4 iPose;\n' + MC.Figures.GLSL +
         sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         vCol = aCol; vAux = aAux; vTeam = iTeam; vState = iState; vObj = position; vObjN = normal; vKind = aKind;
         float ph = iState.w;
-        if (aAnim.x > 0.5) {
+        if (aAnim.x > 10.5) transformed = figPose(transformed, aAnim, iPose, ph, uTime + instanceMatrix[3].x * 7.0);
+        else if (aAnim.x > 0.5) {
           if (aAnim.x < 2.5) {
             float ang = sin(ph) * 0.65 * (aAnim.x < 1.5 ? 1.0 : -1.0);
             vec2 r = transformed.xy - aAnim.yz; float c = cos(ang), s = sin(ang);
@@ -1410,7 +1581,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
         vWp = (modelMatrix * wp).xyz;`);
       sh.fragmentShader = 'varying vec3 vCol; varying vec4 vAux; varying vec3 vTeam; varying vec4 vState; varying vec3 vObj; varying vec3 vObjN; varying vec3 vWp; varying float vKind;\n' +
         'uniform sampler2D uNoise, uMetal, uRust, uConc, uRockT; uniform float uTime; float gRough = 0.0; float gMetal = 0.0;\n' + FOG_GLSL +
+        'float figHash(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }\n' +
+        'float figNoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(figHash(i), figHash(i + vec3(1,0,0)), f.x), mix(figHash(i + vec3(0,1,0)), figHash(i + vec3(1,1,0)), f.x), f.y), mix(mix(figHash(i + vec3(0,0,1)), figHash(i + vec3(1,0,1)), f.x), mix(figHash(i + vec3(0,1,1)), figHash(i + vec3(1,1,1)), f.x), f.y), f.z); }\n' +
         sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        float kk = floor(vKind + 0.5), nat = floor(kk / 16.0);
         if (vState.z < 0.995) { float dn = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))); if (dn > vState.z) discard; }
         vec3 an = abs(vObjN);
         bool flatTop = an.y > an.x && an.y > an.z;
@@ -1420,11 +1594,31 @@ var MC = globalThis.MC || (globalThis.MC = {});
         float team = vAux.w;
         vec3 tc = mix(vec3(dot(vTeam, vec3(0.3, 0.55, 0.15))), vTeam, 0.85) * 0.62;
         vec3 alb = mix(vCol, vCol * tc, team);
-        float k = floor(vKind + 0.5);
+        float k = kk - nat * 16.0;
         float rough = vAux.x, metal = vAux.y;
-        if (k < 0.5 || k == 4.0) {                       // painted armour and bare steel
+        if (k > 10.5) {                                  // soldiers: fatigues and webbing
+          if (k < 13.5) {
+            vec3 q = vObj * (k == 12.0 ? vec3(27.0) : k == 13.0 ? vec3(11.0, 36.0, 11.0) : vec3(23.0));
+            if (k == 12.0) q = floor(vObj * 74.0) / 74.0 * 27.0;
+            float a = figNoise(q), b = figNoise(q * 1.7 + 11.3);
+            vec3 c = alb;
+            c = mix(c, alb * vec3(0.5, 0.48, 0.45), smoothstep(0.55, 0.6, a));
+            c = mix(c, alb * vec3(1.55, 1.42, 1.15) + 0.012, smoothstep(0.62, 0.66, b) * (1.0 - smoothstep(0.55, 0.6, a)));
+            alb = mix(c, alb, team);
+          }
+          alb *= 0.86 + 0.28 * n2.g;
+        } else if (k < 0.5 || k == 4.0 || k >= 8.5) {    // painted armour, bare steel, composite (9) and riveted iron (10)
           float det = texture2D(uMetal, pu * 1.4).r / 0.38;
-          alb *= 0.35 + 0.65 * det;
+          alb *= k == 9.0 ? 0.82 + 0.18 * det : 0.35 + 0.65 * det;
+          if (k == 9.0) {
+            vec2 pl = abs(fract(pu * 2.2 + vec2(0.17, 0.31)) - 0.5);
+            alb *= 1.0 - smoothstep(0.47, 0.495, max(pl.x, pl.y)) * 0.5;
+          }
+          if (k == 10.0) {
+            vec2 cell = fract(pu * 3.6 + 0.13) - 0.5;
+            alb *= 1.0 - smoothstep(0.44, 0.48, max(abs(cell.x), abs(cell.y))) * 0.5;
+            alb = mix(alb, alb * 2.6 + vec3(0.03, 0.018, 0.008), 1.0 - smoothstep(0.06, 0.09, length(abs(cell) - vec2(0.34))));
+          }
           if (k < 0.5) {
             float camo = texture2D(uNoise, pu * 0.55 + vec2(vObj.y * 0.4, 0.2)).b;
             alb *= mix(1.0, 0.58, smoothstep(0.56, 0.62, camo) * (1.0 - team));
@@ -1435,10 +1629,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
           }
           float wear = smoothstep(0.64, 0.74, n1.r * 0.6 + n2.g * 0.45);
           vec3 rust = texture2D(uRust, pu * 1.1).rgb;
-          alb = mix(alb, rust * rust * 1.4, wear * (k < 0.5 ? 0.75 : 0.5));
+          alb = mix(alb, rust * rust * 1.4, wear * (k == 9.0 ? 0.04 : k == 10.0 ? 0.9 : k < 0.5 ? 0.75 : 0.5));
+          if (k == 9.0) wear *= 0.1;
           rough = mix(rough + (n2.g - 0.5) * 0.35, 0.9, wear); metal = mix(metal, 0.25, wear);
           float chip = smoothstep(0.8, 0.86, n2.r * 0.55 + n2.g * 0.45);
-          alb = mix(alb, vec3(0.24, 0.23, 0.21), chip * 0.6); metal = mix(metal, 0.85, chip);
+          if (k != 9.0) { alb = mix(alb, vec3(0.24, 0.23, 0.21), chip * 0.6); metal = mix(metal, 0.85, chip); }
         } else if (k == 1.0 || k == 7.0) {               // concrete and brick, streaked with rain grime
           float det = texture2D(uConc, pu * 0.85).r / 0.73;
           alb *= 0.15 + 0.85 * det * det;
@@ -1459,8 +1654,49 @@ var MC = globalThis.MC || (globalThis.MC = {});
         } else if (k == 6.0) {                           // wood and bark
           alb *= 0.6 + 0.8 * texture2D(uNoise, vec2((vObj.x + vObj.z) * 7.0, vObj.y * 0.7)).g;
         } else alb *= 0.8 + 0.3 * n1.r;
+        // national paint: each pattern differs in shape as well as colour; team panels stay clean
+        if (nat > 0.5) {
+          bool big = nat > 8.5; if (big) nat -= 8.0;
+          vec3 p = vObj;
+          float shade = clamp(dot(alb, vec3(0.3, 0.55, 0.15)) / max(dot(vCol, vec3(0.3, 0.55, 0.15)), 0.02), 0.45, 1.25);
+          vec3 base; vec3 pat; float m = 0.0, seam = 0.0;
+          if (nat == 1.0) {        // splinter: moss and slate shards
+            vec2 q = vec2(p.x + p.y * 0.7, p.z - p.y * 0.5) * 4.2;
+            float a = step(0.5, fract(q.x * 0.62 + q.y * 0.31)), b = step(0.55, fract(q.y * 0.7 - q.x * 0.45));
+            base = vec3(0.27, 0.31, 0.2); pat = vec3(0.045, 0.085, 0.022); m = a * b + (1.0 - a) * (1.0 - b) * 0.55;
+          } else if (nat == 2.0) { // cooled lava: black rock split by glowing seams
+            float t = texture2D(uNoise, pu * 0.75 + p.y * 0.3).b;
+            base = vec3(0.55, 0.16, 0.05); pat = vec3(0.022, 0.015, 0.013); m = smoothstep(0.47, 0.5, t);
+            seam = 1.0 - smoothstep(0.0, 0.028, abs(t - 0.485));
+          } else if (nat == 3.0) { // broad navy and white hoops
+            base = vec3(0.62, 0.7, 0.82); pat = vec3(0.012, 0.045, 0.2); m = step(0.5, fract(p.x * 1.9 + 0.2));
+          } else if (nat == 4.0) { // naval dazzle
+            vec2 q = vec2(p.x + p.y * 1.2 + p.z * 0.9, p.x * 0.3 - p.z);
+            base = vec3(0.7, 0.76, 0.7); pat = vec3(0.0, 0.22, 0.23); m = abs(step(0.5, fract(q.x * 3.6)) - step(0.5, fract(q.y * 1.3)));
+          } else if (nat == 5.0) { // fortress masonry in oxblood
+            vec2 q = vec2(flatTop ? p.x : p.x + p.z, flatTop ? p.z : p.y) * vec2(4.0, 7.0); q.x += step(1.0, mod(q.y, 2.0)) * 0.5;
+            vec2 f = fract(q);
+            base = vec3(0.2, 0.022, 0.018); pat = vec3(0.012, 0.01, 0.01); m = max(step(f.x, 0.1), step(f.y, 0.16));
+          } else if (nat == 6.0) { // dune bands
+            base = vec3(0.56, 0.34, 0.11); pat = vec3(0.14, 0.05, 0.015); m = step(0.62, fract(p.z * 3.4 + p.y * 3.0 + sin(p.x * 7.0) * 0.45));
+          } else if (nat == 7.0) { // bog blotches
+            base = vec3(0.045, 0.085, 0.018); pat = vec3(0.24, 0.4, 0.03); m = smoothstep(0.54, 0.58, texture2D(uNoise, pu * 1.35 + p.y * 0.6 + 0.3).r);
+          } else {                 // rime: dark iron under snow on every upward face
+            float t = texture2D(uNoise, pu * 1.2).g;
+            base = vec3(0.09, 0.2, 0.3); pat = vec3(0.78, 0.86, 0.94); m = max(smoothstep(0.55, 0.8, vObjN.y) * step(0.22, t), step(0.72, t));
+          }
+          float cover = (big ? 0.62 : k == 1.0 ? 0.6 : 0.86) * (1.0 - team);
+          if (big) m = mix(nat < 4.5 ? 0.08 : 0.2, m, nat < 4.5 ? 0.92 : 0.7);
+          if (big && nat < 4.5) cover = 0.82 * (1.0 - team); // pale composite needs more paint to tell nations apart
+          alb = mix(alb, mix(base, pat, m) * shade, cover);
+          alb = mix(alb, vec3(3.2, 0.7, 0.03), seam * (1.0 - team) * 0.8);
+          metal *= 1.0 - cover * 0.6; rough = mix(rough, 0.68, cover * 0.6);
+        }
         // dust and mud climbing from the ground, contact occlusion, shaded undersides
-        if (k != 8.0) {
+        if (k > 10.5 || k == 5.0) {
+          alb *= mix(0.72 + 0.28 * smoothstep(0.0, 0.4, vWp.y), 1.0, smoothstep(0.7, 0.95, vObjN.y));
+          alb *= 0.9 + 0.1 * clamp(vObjN.y + 0.5, 0.0, 1.0);
+        } else if (k != 8.0) {
           float low = 1.0 - smoothstep(0.02, 0.3, vWp.y + (n1.r - 0.5) * 0.2);
           alb = mix(alb, vec3(0.09, 0.068, 0.043) * (0.6 + n2.g), low * (flatTop ? 0.25 : 0.55));
           alb *= mix(0.45 + 0.55 * smoothstep(-0.02, 0.36, vWp.y), 1.0, smoothstep(0.7, 0.95, vObjN.y) * 0.85);
@@ -1516,32 +1752,35 @@ var MC = globalThis.MC || (globalThis.MC = {});
       for (const k in this.base.attributes) g.setAttribute(k, this.base.attributes[k]);
       const team = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3), state = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
       team.setUsage(THREE.DynamicDrawUsage); state.setUsage(THREE.DynamicDrawUsage);
-      g.setAttribute('iTeam', team); g.setAttribute('iState', state);
+      const pose = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); pose.setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('iTeam', team); g.setAttribute('iState', state); g.setAttribute('iPose', pose);
       const mesh = new THREE.InstancedMesh(g, this.material, cap);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false; mesh.castShadow = this.shadows; mesh.receiveShadow = true; mesh.visible = false; mesh.count = 0;
       const old = this.mesh;
       if (old) {
         mesh.instanceMatrix.array.set(old.instanceMatrix.array);
-        team.array.set(old.geometry.attributes.iTeam.array); state.array.set(old.geometry.attributes.iState.array);
+        team.array.set(old.geometry.attributes.iTeam.array); state.array.set(old.geometry.attributes.iState.array); pose.array.set(old.geometry.attributes.iPose.array);
         this.scene.remove(old); old.dispose();
       }
       this.scene.add(mesh); this.mesh = mesh; this.cap = cap;
-      this.team = team; this.state = state;
+      this.team = team; this.state = state; this.pose = pose;
     }
-    add(matrix, team, chr, glow, alpha, phase) {
+    add(matrix, team, chr, glow, alpha, phase, pose) {
       if (this.n >= this.cap) this.alloc(this.cap * 2);
       const i = this.n++;
       this.mesh.instanceMatrix.array.set(matrix.elements, i * 16);
       const t = this.team.array, s = this.state.array;
       t[i * 3] = team.r; t[i * 3 + 1] = team.g; t[i * 3 + 2] = team.b;
+      const q = this.pose.array;
+      q[i * 4] = pose ? pose[0] : 0; q[i * 4 + 1] = pose ? pose[1] : 0; q[i * 4 + 2] = pose ? pose[2] : 0; q[i * 4 + 3] = pose ? pose[3] : 0;
       s[i * 4] = chr || 0; s[i * 4 + 1] = glow || 0; s[i * 4 + 2] = alpha == null ? 1 : alpha; s[i * 4 + 3] = phase || 0;
     }
     flush() {
       const n = this.n, m = this.mesh;
       m.count = n; m.visible = n > 0;
       if (!n) return;
-      for (const [a, k] of [[m.instanceMatrix, 16], [this.team, 3], [this.state, 4]]) {
+      for (const [a, k] of [[m.instanceMatrix, 16], [this.team, 3], [this.state, 4], [this.pose, 4]]) {
         if (a.clearUpdateRanges) { a.clearUpdateRanges(); a.addUpdateRange(0, n * k); }
         a.needsUpdate = true;
       }
@@ -1771,8 +2010,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     iconMat = batchMaterial(worldUniforms());
     cv.addEventListener('webglcontextlost', () => { iconDead = true; });
   }
-  function renderIcon(type, px, color) {
-    const key = type + '|' + px + '|' + color;
+  function renderIcon(type, px, color, nation) {
+    const key = type + '|' + px + '|' + color + '|' + nation;
     let out = iconCache.get(key);
     if (out) return out;
     initIconGl(px);
@@ -1780,6 +2019,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const d = MC.DEFS[type], team = new THREE.Color(color);
     const list = [];
     const put = (id, matrix) => {
+      id = vid(id, nation);
       for (const p of model(id).parts) {
         const k = id + '#' + model(id).parts.indexOf(p);
         let b = iconBatches.get(k);
@@ -1837,10 +2077,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const team = new THREE.Color(it.color || '#3fa9f5'), box = new THREE.Box3();
       const at = new THREE.Matrix4().compose(new THREE.Vector3(it.x || 0, it.y || 0, it.z || 0),
         new THREE.Quaternion().setFromEuler(new THREE.Euler(it.tilt || 0, it.yaw || 0, it.roll || 0, 'YXZ')), new THREE.Vector3(1, 1, 1).multiplyScalar(it.s || 1));
-      for (const p of model(it.id).parts) {
+      for (const p of model(vid(it.id, it.nation)).parts) {
         const b = new Batch(scene, p.geo, sceneMat, true);
         const mm = new THREE.Matrix4().makeTranslation(p.pivot[0], p.pivot[1], p.pivot[2]).premultiply(at);
-        b.add(mm, team, it.char || 0, 0, 1, 0); b.flush(); list.push(b);
+        b.add(mm, team, it.char || 0, 0, 1, it.phase || 0, it.pose); b.flush(); list.push(b);
         if (!p.geo.boundingBox) p.geo.computeBoundingBox();
         box.union(p.geo.boundingBox.clone().applyMatrix4(mm));
       }
@@ -1874,12 +2114,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
   const art3d = {
     scene: (spec, w, h) => (iconDead ? null : renderScene(spec, w, h)),
     ready: (fn) => onTextures(fn),
-    icon(type, ctx, size, color) {
+    // nation: optional, gives that nation's variant of a shared unit or building
+    icon(type, ctx, size, color, nation) {
       const d = MC.DEFS && MC.DEFS[type];
       if (!d || iconDead) return ART2D.icon(type, ctx, size, color);
       try {
         const k = Math.min(2.5, globalThis.devicePixelRatio || 1);
-        const img = renderIcon(type, Math.max(32, Math.round(size * k)), color || '#3fa9f5');
+        const img = renderIcon(type, Math.max(32, Math.round(size * k)), color || '#3fa9f5', nation || d.nation || '');
         ctx.drawImage(img, 0, 0, size, size);
       } catch (e) { console.warn('3d icon', type, e); iconDead = true; ART2D.icon(type, ctx, size, color); }
     },
@@ -2164,11 +2405,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (p.kind === 'turret') yaw = o.turret || 0;
         else if (p.kind === 'spin') yaw = (o.time || 0) * p.speed;
         else if (p.kind === 'bob') roll = Math.sin((o.time || 0) * p.speed) * 0.2;
-        if (p.kind === 'body' && !p.pivot[0] && !p.pivot[1] && !p.pivot[2]) b.add(matrix, team, o.chr, o.glow, o.alpha, o.phase);
+        if (p.kind === 'body' && !p.pivot[0] && !p.pivot[1] && !p.pivot[2]) b.add(matrix, team, o.chr, o.glow, o.alpha, o.phase, o.pose);
         else {
           compose(_loc, p.pivot[0], p.pivot[1], p.pivot[2], yaw, roll, 0);
           _part.multiplyMatrices(matrix, _loc);
-          b.add(_part, team, o.chr, o.glow, o.alpha, o.phase);
+          b.add(_part, team, o.chr, o.glow, o.alpha, o.phase, o.pose);
         }
       }
     }
@@ -2489,7 +2730,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const flying = rec.alt > 0.15;
       const dx = Math.cos(a), dz = Math.sin(a);
       if (mode !== 'zap' && mode !== 'crush' && isWater(x, z) && !flying) { splashFx(x, z, 0.25); bloodSpray(x, 0.2, z, 12, dx, dz); blood(x, z, 0.9, { grow: 2, life: 5, a: 0.7, wet: true }); return; }
-      const base = { k: 'man', type: rec.type, team: rec.team, f: rec.f, x, z, y: 0, t: 0, life: 7, side: Math.random() < 0.5 ? -1 : 1, dx, dz, down: false, mode };
+      const base = { k: 'man', id: rec.id, nation: rec.nation, type: rec.type, team: rec.team, f: rec.f, x, z, y: 0, t: 0, life: 7, side: Math.random() < 0.5 ? -1 : 1, dx, dz, down: false, mode };
       if (mode === 'crush') {
         blood(x, z, 1.1, { life: 16 }); bloodSpray(x, 0.1, z, 24, Math.cos(cause.f || 0), Math.sin(cause.f || 0));
         debris(x, 0.1, z, 3, 1, { team: rec.team, size: 0.7 });
@@ -2565,7 +2806,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (b.y <= 0) {
           b.life = b.t;
           explode(b.x, 0, b.z, b.big ? 2.6 : 1.35, { team: b.team });
-          if (!isWater(b.x, b.z)) body({ k: 'wreck', type: b.type, team: b.team, x: b.x, z: b.z, f: b.f, tf: b.f, r: s + 0.2, life: 14, side: 1 });
+          if (!isWater(b.x, b.z)) body({ k: 'wreck', nation: b.nation, type: b.type, team: b.team, x: b.x, z: b.z, f: b.f, tf: b.f, r: s + 0.2, life: 14, side: 1 });
         }
       } else if (b.k === 'sink') {
         if (b.t < 2.2 && Math.random() < dt * 3.2) explode(b.x + rnd(-0.6, 0.6), 0.3, b.z + rnd(-0.25, 0.2), rnd(0.45, 0.85), { noGround: true });
@@ -2581,8 +2822,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
       if (big < 0.7) { debris(x, 0.15, z, 12, 2.6, { trail: true }); scorch(x, z, 0.9, 20); return; }
       scorch(x, z, big * 2.1, 30); decal(F.splat, x, z, big * 1.5, { r: 0.012, g: 0.01, b: 0.012, a: 0.75, grow: 3, life: 18 });
       debris(x, 0.3, z, 10, 3, { trail: true, team: rec.team });
-      const b = { k: 'wreck', type: rec.type, team: rec.team, x, z, f: rec.f, tf: rec.tf, r: 0.42 * big, life: 15, side: Math.random() < 0.5 ? -1 : 1 };
-      const tp = model(rec.type).parts.find((p) => p.kind === 'turret');
+      const b = { k: 'wreck', nation: rec.nation, type: rec.type, team: rec.team, x, z, f: rec.f, tf: rec.tf, r: 0.42 * big, life: 15, side: Math.random() < 0.5 ? -1 : 1 };
+      const tp = model(vid(rec.type, rec.nation)).parts.find((p) => p.kind === 'turret');
       if (tp) { const a = rnd(0, TAU); b.turret = { x, z, y: tp.pivot[1] * unitScale(rec.type), vx: Math.cos(a) * rnd(0.6, 1.7), vz: Math.sin(a) * rnd(0.6, 1.7), vy: rnd(4, 6), rot: rec.tf, tilt: 0, vr: b.side * rnd(5, 11), done: false }; }
       body(b);
       later(rnd(0.35, 0.8), () => explode(x + rnd(-0.25, 0.25), 0.25, z + rnd(-0.2, 0.2), big * 0.6, { noGround: true, team: rec.team }));
@@ -2591,21 +2832,21 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const big = rec.type === 'e_zeppelin';
       explode(x, rec.alt, z, big ? 1.9 : 0.9, { noGround: true, team: rec.team });
       const sp = big ? 0.45 : 2.1;
-      body({ k: 'fall', type: rec.type, team: rec.team, x, z, y: Math.max(0.3, rec.alt), f: rec.f, vx: Math.cos(rec.f) * sp, vz: Math.sin(rec.f) * sp, vy: big ? 0 : 0.5, g: big ? 0.35 : 1.6, spin: big ? rnd(-0.4, 0.4) : (Math.random() < 0.5 ? -1 : 1) * rnd(3.5, 6), big, life: 9 });
+      body({ k: 'fall', nation: rec.nation, type: rec.type, team: rec.team, x, z, y: Math.max(0.3, rec.alt), f: rec.f, vx: Math.cos(rec.f) * sp, vz: Math.sin(rec.f) * sp, vy: big ? 0 : 0.5, g: big ? 0.35 : 1.6, spin: big ? rnd(-0.4, 0.4) : (Math.random() < 0.5 ? -1 : 1) * rnd(3.5, 6), big, life: 9 });
     }
     function dieShip(rec, x, z) {
       explode(x, 0.3, z, 1.6, { noGround: true, team: rec.team });
       splashFx(x, z, 0.9);
       decal(F.splat, x, z, 2.2, { r: 0.01, g: 0.008, b: 0.012, a: 0.7, grow: 5, life: 18, wet: true });
-      body({ k: 'sink', type: rec.type, team: rec.team, x, z, f: rec.f, tf: rec.tf, r: 0.65, life: 5.5, list: Math.random() < 0.5 ? -0.55 : 0.55 });
+      body({ k: 'sink', nation: rec.nation, type: rec.type, team: rec.team, x, z, f: rec.f, tf: rec.tf, r: 0.65, life: 5.5, list: Math.random() < 0.5 ? -0.55 : 0.55 });
     }
     function dieBuilding(rec) {
       const d = rec.d, W = d.size[0], H = d.size[1], cx = rec.cx, cz = rec.cy;
       const size = Math.max(W, H);
-      body({ k: 'rubble', type: rec.type, team: rec.team, x: cx, z: cz, w: W, d: H, life: d.role === 'wall' ? 16 : 32, water: !!d.water });
+      body({ k: 'rubble', nation: rec.nation, type: rec.type, team: rec.team, x: cx, z: cz, w: W, d: H, life: d.role === 'wall' ? 16 : 32, water: !!d.water });
       if (d.role === 'wall') { explode(cx, 0.2, cz, 0.6, { noGround: true }); debris(cx, 0.3, cz, 10, 2.2); return; }
       scorch(cx, cz, size * 1.9, 40);
-      body({ k: 'collapse', type: rec.type, team: rec.team, x: cx, z: cz, w: W, d: H, life: 1.7 });
+      body({ k: 'collapse', nation: rec.nation, type: rec.type, team: rec.team, x: cx, z: cz, w: W, d: H, life: 1.7 });
       explode(cx, 0.6, cz, size * 0.6, { noGround: true, team: rec.team });
       for (let i = 0; i < 2 + size * 2; i++) later(rnd(0.1, 1.3), () => explode(cx + rnd(-0.45, 0.45) * W, rnd(0.1, 1), cz + rnd(-0.4, 0.4) * H, rnd(0.6, 1.1), { noGround: true, team: rec.team }));
       later(1.35, () => {
@@ -2621,24 +2862,27 @@ var MC = globalThis.MC || (globalThis.MC = {});
       if (b.k === 'man') {
         const dog = !!(CR[b.type] && CR[b.type].quad);
         let y = b.y || 0, yaw = -b.f, pitch = 0, roll = 0, sx = 1, sy = 1, sz = 1, chr = 0, glow = 0, phase = 0, jx = 0, alpha = 1;
+        const pose = [0, 0, 0, 0]; // walk, aim (negative: arms fall), recoil, knees buckle
         const lie = (k) => { if (dog) { roll = b.side * 1.5 * k; } else pitch = b.side * 1.5 * k; y += 0.09 * k; };
         if (b.mode === 'shot') {
-          if (b.t < 0.22) pitch = Math.sin(b.t / 0.22 * Math.PI) * 0.3; else { const k = clamp((b.t - 0.22) / 0.33, 0, 1); lie(k * k); }
+          if (b.t < 0.22) pitch = Math.sin(b.t / 0.22 * Math.PI) * 0.22; else { const k = clamp((b.t - 0.3) / 0.45, 0, 1); lie(k * k); }
+          pose[3] = smooth(0.08, 0.34, b.t) * (1 - 0.6 * smooth(0.55, 0.85, b.t));
+          pose[1] = -0.5 * smooth(0.1, 0.7, b.t);
         } else if (b.mode === 'fire') {
-          if (b.t < 1.9) { phase = b.t * 22; roll = Math.sin(b.t * 17) * 0.2; } else lie(clamp((b.t - 1.9) / 0.35, 0, 1));
+          if (b.t < 1.9) { phase = b.t * 17; pose[0] = 1; pose[1] = 0.4 + Math.sin(b.t * 13) * 0.6; roll = Math.sin(b.t * 17) * 0.12; } else { lie(clamp((b.t - 1.9) / 0.35, 0, 1)); pose[3] = 0.35; pose[1] = -0.4; }
           chr = clamp((b.t - 0.5) * 0.7, 0, 1);
         } else if (b.mode === 'blast') {
-          if (b.down) lie(1); else { pitch = b.rot; roll = b.rot * 0.4; y += 0.3; }
+          if (b.down) { lie(1); pose[3] = 0.3; pose[1] = -0.6; } else { pitch = b.rot; roll = b.rot * 0.4; y += 0.3; phase = b.rot; pose[0] = 0.8; pose[1] = -0.6; }
         } else if (b.mode === 'zap') {
           if (b.t > 1.25) return;
           const ph = (b.t * 22) | 0;
           chr = b.t > 0.7 || ph % 3 === 0 ? 1 : 0; glow = !chr && ph % 3 === 1 ? 2 : 0;
-          jx = (hash(ph, 3) - 0.5) * 0.09; phase = ph % 2 ? 1.6 : 4.7;
+          jx = (hash(ph, 3) - 0.5) * 0.09; phase = ph % 2 ? 1.6 : 4.7; pose[0] = 0.7; pose[1] = ph % 2;
           if (b.t > 1) sy = Math.max(0.05, 1 - (b.t - 1) * 3.8);
         } else if (b.mode === 'crush') { sy = 0.09; sx = sz = 1.25; }
         if (b.life - b.t < 1.6) { alpha = (b.life - b.t) / 1.6; y -= (1 - alpha) * 0.12; }
         compose(_base, b.x + jx, y, b.z, yaw, pitch, roll, sx, sy, sz);
-        put(b.type, _base.scale(_scl.setScalar(unitScale(b.type))), b.team, { chr, glow, alpha, phase });
+        put(figureKey(b.type, b.nation, b.id || 0), _base.scale(_scl.set(unitScale(b.type) * 1.12, unitScale(b.type), unitScale(b.type) * 1.12)), b.team, { chr, glow, alpha, phase, pose });
       } else if (b.k === 'wreck') {
         const water = isWater(b.x, b.z);
         const jolt = b.t < 0.3 ? Math.sin(b.t / 0.3 * Math.PI) * 0.25 : 0;
@@ -2646,26 +2890,26 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const tr = b.turret;
         const us = unitScale(b.type);
         compose(_base, b.x, y, b.z, -b.f, 0.04, b.side * 0.07, us);
-        put(b.type, _base, b.team, { chr: 1, only: tr ? 'body' : null, turret: -(b.tf - b.f) });
+        put(vid(b.type, b.nation), _base, b.team, { chr: 1, only: tr ? 'body' : null, turret: -(b.tf - b.f) });
         if (tr) {
-          const p = model(b.type).parts.find((q) => q.kind === 'turret').pivot;
+          const p = model(vid(b.type, b.nation)).parts.find((q) => q.kind === 'turret').pivot;
           compose(_base, tr.x, tr.y - (tr.done ? p[1] - 0.04 : p[1]) * us - (1 - fade) * 0.3, tr.z, -tr.rot, tr.done ? 0 : tr.tilt, tr.done ? tr.tilt : 0, us);
           _loc.makeTranslation(-p[0], 0, -p[2]); _base.multiply(_loc);
           if (tr.done) _base.elements[13] = -p[1] * us * 0.75 - (1 - fade) * 0.3;
-          put(b.type, _base, b.team, { chr: 1, only: 'turret' });
+          put(vid(b.type, b.nation), _base, b.team, { chr: 1, only: 'turret' });
         }
       } else if (b.k === 'fall') {
         const roll = Math.sin(b.t * (b.big ? 1.6 : 7)) * (b.big ? 0.22 : 0.7);
         compose(_base, b.x, b.y, b.z, -b.f, b.big ? -0.08 : -0.35, roll, unitScale(b.type));
-        put(b.type, _base, b.team, { chr: clamp(b.t * 0.8, 0, 0.9), time: b.t });
+        put(vid(b.type, b.nation), _base, b.team, { chr: clamp(b.t * 0.8, 0, 0.9), time: b.t });
       } else if (b.k === 'sink') {
         const k = b.t / b.life;
         compose(_base, b.x, WATER_Y + 0.03 - Math.pow(k, 1.5) * 1.3, b.z, -b.f, b.list * 0.5 * Math.min(1, b.t / 3), b.list * Math.min(1, b.t / 3), unitScale(b.type));
-        put(b.type, _base, b.team, { chr: clamp(b.t * 0.7, 0, 0.9), turret: -(b.tf - b.f) });
+        put(vid(b.type, b.nation), _base, b.team, { chr: clamp(b.t * 0.7, 0, 0.9), turret: -(b.tf - b.f) });
       } else if (b.k === 'collapse') {
         const k = clamp((b.t - 0.25) / (b.life - 0.25), 0, 1);
-        compose(_base, b.x + rnd(-0.03, 0.03), -k * k * (model(b.type).h + 0.1), b.z + rnd(-0.03, 0.03), 0, (hash(b.w, b.x | 0) - 0.5) * 0.5 * k, (hash(b.d, b.z | 0) - 0.5) * 0.5 * k, 1, 1 - k * 0.3, 1);
-        put(b.type, _base, b.team, { chr: clamp(b.t * 0.9, 0, 0.9) });
+        compose(_base, b.x + rnd(-0.03, 0.03), -k * k * (model(vid(b.type, b.nation)).h + 0.1), b.z + rnd(-0.03, 0.03), 0, (hash(b.w, b.x | 0) - 0.5) * 0.5 * k, (hash(b.d, b.z | 0) - 0.5) * 0.5 * k, 1, 1 - k * 0.3, 1);
+        put(vid(b.type, b.nation), _base, b.team, { chr: clamp(b.t * 0.9, 0, 0.9) });
       } else if (b.k === 'rubble') {
         if (b.water && b.t > 3) return;
         const grow = clamp(b.t * 1.2, 0.05, 1);
@@ -2675,6 +2919,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     }
 
     // ------------------------------------------------ entities
+    const nationOf = (game, owner) => { const p = owner >= 0 && game.players && game.players[owner]; return p && NATION_LOOK[p.nation] ? p.nation : ''; };
     const colorOf = (game, owner) => { const p = owner >= 0 && game.players[owner]; return p ? p.color || MC.PLAYER_COLORS[owner % 8] : NEUTRAL; };
     const footprint = (e, d) => [e.tx != null ? e.tx : Math.round(e.x - d.size[0] / 2), e.ty != null ? e.ty : Math.round(e.y - d.size[1] / 2)];
     function canSee(game, pid, e) {
@@ -2697,10 +2942,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
     // visual size only: models are drawn larger than their sim radius so they read
     const unitScale = (type) => {
-      if (CR[type]) return type.startsWith('c_') ? 1.5 : 1.28;
+      if (CR[type]) return (type.startsWith('c_') ? 1.45 : 1.3) * (CR[type].s || 1) * (CR[type].quad ? 1.08 : 1);
       const d = MC.DEFS[type];
       return d && d.cat === 'air' ? 1.25 : 1.34;
     };
+    const figureKey = (type, nation, id) => vid(type, nation) + '#' + (id % 3) + (camera.zoom < 0.7 || crowd > 120 ? '~' : ''); // light models when zoomed out or crowded
+    let crowd = 0, crowdNow = 0; // infantry drawn last frame and this frame
     // remember every entity so that its disappearance can be animated
     function trackEntities(game, pid) {
       for (const e of game.entities.values()) {
@@ -2711,7 +2958,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (gdt > 0) rec.dist += Math.min(0.5, Math.hypot(e.x - rec.x, e.y - rec.y));
         rec.type = e.type; rec.d = d; rec.x = e.x; rec.y = e.y; rec.owner = e.owner;
         rec.f = e.facing || 0; rec.tf = e.turretFacing != null ? e.turretFacing : rec.f;
-        rec.team = color(colorOf(game, e.owner));
+        rec.team = color(colorOf(game, e.owner)); rec.nation = nationOf(game, e.owner);
         rec.alt = d.kind === 'unit' ? altOf(e, d) : 0;
         if (e.champion) {
           if (rec.level && e.level > rec.level) { ringP(e.x, 0.1, e.y, 0.2, 1.6, 0.8, [5, 3.6, 1], true, 1); for (let i = 0; i < 24; i++) emit(e.x + rnd(-0.3, 0.3), rnd(0, 0.4), e.y + rnd(-0.3, 0.3), { vy: rnd(0.8, 2.2), life: rnd(0.6, 1.3), s0: 0.12, s1: 0.02, f: F.star, r: 6, gg: 4.2, b: 1.2 }); }
@@ -2740,18 +2987,21 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const alt = altOf(e, d), dropping = !air && alt > 0.06;
       let type = e.type, team = rec ? rec.team : color(colorOf(game, e.owner));
       const mine = isAlly(game, view.playerId, e.owner);
+      let nation = rec ? rec.nation : nationOf(game, e.owner);
       const asTree = e.disguise && e.disguise.type === 'tree';
       if (e.disguise && !asTree && !mine) {
         const dt = typeof e.disguise === 'string' ? e.disguise : e.disguise.type;
         if (MC.DEFS[dt]) type = dt;
-        team = color(colorOf(game, e.disguise.owner != null ? e.disguise.owner : view.playerId));
+        const as = e.disguise.owner != null ? e.disguise.owner : view.playerId;
+        team = color(colorOf(game, as)); nation = nationOf(game, as);
       }
       const wet = !air && !dropping && isWater(x, z);
       const inf = !!CR[type];
+      if (inf) crowdNow++;
       const moving = !!e.moving;
       let y = alt;
       if (air) y += Math.sin(t * 2.4 + e.id) * 0.035;
-      if (wet) y = inf ? -0.52 : WATER_Y + 0.035 + Math.sin(t * 2 + e.id) * 0.014;
+      if (wet) y = inf ? -0.72 : WATER_Y + 0.035 + Math.sin(t * 2 + e.id) * 0.014;
       if (d.submerged && !(e.firingT != null && e.firingT < 1)) y -= 0.07;
       let alpha = 1;
       if (e.cloaked) alpha = mine ? 0.55 : 0.3;
@@ -2759,21 +3009,32 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const w = d.weapon && MC.WEAPONS[d.weapon];
       const recoil = e.firingT != null && e.firingT < 0.14 ? 1 - e.firingT / 0.14 : 0;
       let ox = 0, oz = 0;
-      if (recoil) { const k = inf ? 0.04 : 0.07; ox = -Math.cos(tf) * recoil * k; oz = -Math.sin(tf) * recoil * k; }
+      if (recoil) { const k = inf ? 0.008 : 0.07; ox = -Math.cos(tf) * recoil * k; oz = -Math.sin(tf) * recoil * k; }
       const rad = d.radius || 0.3;
       const glow = e.invulnT > 0 ? 1 : 0;
       const scaleU = unitScale(type);
       let phase = 0;
-      if (inf) phase = moving && !air ? (rec ? rec.dist * 9 : t * d.speed * 9) + e.id : 0;
+      if (inf) phase = (rec ? rec.dist * 6 : t * d.speed * 6) + e.id;
       else phase = (rec ? rec.dist * 14 : 0) + (type === 'e_squid' ? t * 4 + e.id : 0) + (type === 'm_harvester' && e.order && e.order.type === 'harvest' && !moving ? t * 8 : 0);
       if (dropping) putAt('chute', x, y + 0.25, z, 0, 1, team);
       if (asTree || (type === 'm_mirage' && e.cloaked && !moving)) putAt((e.id & 1) ? 'pine' : 'oak', x, 0, z, e.id, 1, WHITE);
       else {
-        const bob = inf && phase ? Math.abs(Math.sin(phase)) * 0.025 : 0;
+        const bob = 0;
+        let pose = null;
+        const key = inf ? figureKey(type, nation, e.id) : vid(type, nation);
+        if (inf) {
+          const s = rec || { walk: moving ? 1 : 0, aim: 0 };
+          const firing = w && e.firingT != null && e.firingT < 1.6;
+          const k = Math.min(1, gdt * 10);
+          s.walk = lerp(s.walk || 0, moving && !air ? 1 : 0, k);
+          s.aim = lerp(s.aim || 0, firing ? 1 : moving ? 0.25 : air ? 0.6 : 0, k);
+          pose = [s.walk, s.aim, recoil, 0];
+        }
         const roll = d.cat === 'naval' ? Math.sin(t * 1.3 + e.id) * 0.025 : type === 'm_jet' || type === 'm_eagle' ? Math.sin(t * 1.1 + e.id) * 0.06 : 0;
         const pitch = air && moving && !inf ? -0.08 : 0;
-        compose(_base, x + ox, y + bob, z + oz, -face, pitch, roll, scaleU);
-        put(type, _base, team, { glow: glow || (e._slow > 0 ? 5 : 0), alpha, phase, turret: -(tf - face), time: t + e.id });
+        const girth = inf ? scaleU * 1.12 : scaleU; // people are a touch broader than life so they read from above
+        compose(_base, x + ox, y + bob, z + oz, -face, pitch, roll, girth, scaleU, girth);
+        put(key, _base, team, { glow: glow || (e._slow > 0 ? 5 : 0), alpha, phase, pose, turret: -(tf - face), time: t + e.id });
       }
       // contact shadow and a thin team ring under every unit
       if (!wet && !asTree) {
@@ -2813,9 +3074,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
       }
       if (type === 'e_teslatank' && hash((t * 8) | 0, e.id) > 0.7) arc(x, y + 0.81, z, x + rnd(-0.4, 0.4), y + 0.35, z + rnd(-0.4, 0.4), 0.022, [1.5, 4, 6], 1);
       if (air && !inf && type !== 'e_zeppelin') addS.add(x - Math.cos(face) * 0.55, y + 0.1, z - Math.sin(face) * 0.55, 0.34, 0.34, 0, F.glow, 0.6, 2.2, 5, 0.8, 0);
-      damageFx(e, x, y + (inf ? 0.4 : 0.4), z, rad);
+      damageFx(e, x, y + (inf ? 0.7 : 0.4), z, rad);
       if (e.mindControlledBy) { addS.add(x, y + 1, z, 0.3, 0.3, 0, F.glow, 4, 0.4, 0.2, 0.9, 0); for (let i = 0; i < 2; i++) { const p = (t * 1.4 + i / 2) % 1; addS.add(x, y + 1, z, 0.2 + p * 0.5, 0.2 + p * 0.5, 0, F.ring, 4, 0.6, 0.4, 1 - p, 0); } }
-      anchors.set(e.id, [x, y + (dropping ? 1.1 : 0), z, topOf(type) * scaleU]);
+      anchors.set(e.id, [x, y + (dropping ? 1.1 : 0), z, topOf(vid(type, nation)) * scaleU]);
     }
 
     function drawBuildingEnt(game, view, e, t, anchors) {
@@ -2831,21 +3092,22 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const glow = e.invulnT > 0 ? 1 : 0, alpha = e.cloaked ? 0.55 : 1;
       let top = 0.8;
       if (up > 0.6 && !d.water) contactS.add(cx, 0.033, cz, W * 1.32, H * 1.32, 0, F.box, 0, 0, 0, d.role === 'wall' ? 0.5 : 0.72, 2);
+      const nation = e.disguise && !isAlly(game, view.playerId, e.owner) ? '' : rec ? rec.nation : nationOf(game, e.owner);
       if (d.role === 'wall') {
         const f = d.faction === 'ember' ? 'e' : 'm';
         compose(_base, cx, (up - 1) * 0.8, cz, 0, 0, 0);
-        put('wallpost:' + f, _base, team, { glow, alpha });
+        put(vid('wallpost:' + f, nation), _base, team, { glow, alpha });
         const has = (a, b) => walls.has(a + ',' + b);
-        for (const [dx, dy, yaw] of [[1, 0, 0], [0, -1, Math.PI / 2], [-1, 0, Math.PI], [0, 1, -Math.PI / 2]]) if (has(tx + dx, ty + dy)) putAt('wallarm:' + f, cx, (up - 1) * 0.8, cz, yaw, 1, team, { glow, alpha });
+        for (const [dx, dy, yaw] of [[1, 0, 0], [0, -1, Math.PI / 2], [-1, 0, Math.PI], [0, 1, -Math.PI / 2]]) if (has(tx + dx, ty + dy)) putAt(vid('wallarm:' + f, nation), cx, (up - 1) * 0.8, cz, yaw, 1, team, { glow, alpha });
       } else {
-        const m = model(e.type);
+        const key = vid(e.type, nation), m = model(key);
         top = m.h;
         const powered = !(d.needsPower || d.super) || !(game.players[e.owner] && game.players[e.owner].lowPower);
         const aim = e.turretFacing != null ? e.turretFacing : e.facing != null ? e.facing : 1.2;
         const live = ba >= 1 && !sell;
         const y = -(1 - up) * (m.h * 0.92);
         compose(_base, cx, y, cz, 0, 0, 0);
-        put(e.type, _base, team, { glow, alpha, turret: -aim, time: powered && live ? t + (e.id % 17) * 0.31 : 0 });
+        put(key, _base, team, { glow, alpha, turret: -aim, time: powered && live ? t + (e.id % 17) * 0.31 : 0 });
         if (up < 1) {
           compose(_base, cx, 0, cz, 0, 0, 0, W * 0.94, m.h * Math.min(1, up + 0.25), H * 0.94);
           put('scaffold', _base, WHITE);
@@ -3369,6 +3631,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         else drawUnit(game, view, e, vt, anchors);
         shown.push(e);
       }
+      crowd = crowdNow; crowdNow = 0;
       for (const b of bodies) drawBody(b);
       drawStatics();
       drawOre();
@@ -3401,8 +3664,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const d = MC.DEFS[pl.type], team = color(colorOf(game, pid));
         const cx = pl.tx + d.size[0] / 2, cz = pl.ty + d.size[1] / 2;
         const o = { alpha: 0.6, glow: pl.ok ? 3 : 4, turret: -1.2 };
-        if (d.role === 'wall') putAt('wallpost:' + (d.faction === 'ember' ? 'e' : 'm'), cx, 0, cz, 0, 1, team, o);
-        else putAt(pl.type, cx, 0, cz, 0, 1, team, o);
+        const n = nationOf(game, pid);
+        if (d.role === 'wall') putAt(vid('wallpost:' + (d.faction === 'ember' ? 'e' : 'm'), n), cx, 0, cz, 0, 1, team, o);
+        else putAt(vid(pl.type, n), cx, 0, cz, 0, 1, team, o);
       }
 
       for (const list of batches.values()) for (const p of list.parts) p.b.flush();
