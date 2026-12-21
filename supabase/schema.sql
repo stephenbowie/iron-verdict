@@ -189,3 +189,8 @@ revoke execute on function public.open_rooms(), public.join_match(uuid, int, tex
   public.match_beat(uuid), public.report_match(uuid, int, boolean), public.settle_pending() from public, anon;
 grant execute on function public.open_rooms(), public.join_match(uuid, int, text, text, text),
   public.match_beat(uuid), public.report_match(uuid, int, boolean), public.settle_pending() to authenticated;
+
+-- Table access for signed-in players. Row level security above still limits which rows they can touch.
+grant usage on schema public to authenticated;
+grant select on public.profiles, public.matches, public.match_players, public.rooms to authenticated;
+grant insert, update, delete on public.rooms to authenticated;
