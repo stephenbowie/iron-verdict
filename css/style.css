@@ -454,3 +454,12 @@ option { background: var(--steel); }
 .ability.locked em { color: var(--soft); }
 @media (max-width: 1000px), (max-height: 620px) { .champion { width: 240px; bottom: auto; top: 44px; } .champ-face { width: 52px; height: 52px; } .champ-face canvas { width: 44px; height: 44px; } }
 @media (max-width: 800px) { .nations { grid-template-columns: repeat(2, 1fr); } }
+
+/* accounts and public lobby */
+.online-box { width: min(560px, 100%) !important; }
+.online-box input { min-width: 220px; padding: 7px; user-select: text; }
+.online-tabs { display: flex; gap: 6px; }
+.online-tabs button { flex: 1; }
+.online-tabs .on { border-color: var(--amber); color: var(--amber); }
+.online-list { display: flex; flex-direction: column; gap: 6px; max-height: 38vh; overflow: auto; }
+.online-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 9px; border: 1px solid var(--line); font-size: 13px; }

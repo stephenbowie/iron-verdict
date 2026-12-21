@@ -67,6 +67,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   function close() {
     match = null;
     clearInterval(beat);
+    if (MC.Online) MC.Online.unpublish();
     const open = guests.map((g) => g.conn).concat(upstream || []);
     guests = [];
     upstream = null;
@@ -96,7 +97,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   }
 
   /* ---------- host ---------- */
-  async function host() {
+  async function host(options) {
     close();
     const ui = openLobby('Play with friends');
     const linkRow = node('div', ui.body, undefined, 'net-link');
@@ -113,6 +114,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
     if (location.protocol === 'file:') node('p', ui.body, 'You opened the game from a file, so this link only works on this computer. Put the game on a web host to invite friends.', 'net-warn');
     const roster = node('p', ui.body, '', 'net-status');
 
+    // Listing a game publicly needs an account.
+    const visibility = MC.Online && MC.Online.name
+      ? choice(ui.body, 'Who can join', [['private', 'People with my link'], ['public', 'Public lobby']], options && options.visibility === 'public' ? 'public' : 'private')
+      : null;
     const nation = choice(ui.body, 'Your nation', nationOptions(), 'skarn');
     nationNote(ui.body, nation);
     const mode = choice(ui.body, 'Mode', [['ffa', 'Free for all'], ['teams', 'Two teams'], ['coop', 'Everyone vs CPU']], 'ffa');
@@ -131,8 +136,15 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const list = ready();
       start.disabled = !list.length;
       roster.textContent = 'Players ' + (1 + list.length) + ' of ' + MAX_PLAYERS +
-        list.map((g, i) => ' · P' + (i + 2) + ' ' + MC.NATIONS[g.nation].name).join('');
+        list.map((g, i) => ' · ' + (g.name || 'P' + (i + 2)) + ' ' + MC.NATIONS[g.nation].name).join('');
+      advertise();
     }
+    function advertise() {
+      if (!visibility || !peer || !peer.open) return;
+      if (visibility.value === 'public') MC.Online.publish({ peer_id: peer.id, mode: mode.value, theme: theme.value, players: 1 + ready().length });
+      else MC.Online.unpublish();
+    }
+    for (const s of [visibility, mode, theme]) if (s) s.addEventListener('change', advertise);
     refresh();
 
     try { await loadLib(); } catch (e) { ui.say(e.message); return; }
@@ -142,6 +154,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     peer.on('open', () => {
       link.value = location.href.split('#')[0] + '#join=' + id;
       ui.say('Send this one link to all your friends. Start when everyone is listed.');
+      advertise();
     });
     peer.on('error', (e) => ui.say('Connection problem: ' + e.type));
     peer.on('connection', (c) => {
@@ -159,6 +172,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (match) return onGuestMessage(g, m);
         if (m.type === 'join' && MC.NATIONS[m.nation]) {
           g.nation = m.nation;
+          g.name = typeof m.name === 'string' && /^[A-Za-z0-9_]{3,20}$/.test(m.name) ? m.name : null;
           send(c, { type: 'ping', at: performance.now() });
           refresh();
         }
@@ -185,14 +199,14 @@ var MC = globalThis.MC || (globalThis.MC = {});
         nation: n, faction: MC.NATIONS[n].faction, color: MC.PLAYER_COLORS[i],
         isAI: i >= humans, difficulty: difficulty.value,
         team: coop ? (i < humans ? 0 : 1) : teams ? i % 2 : i,
-        name: i < humans ? 'Player ' + (i + 1) : 'CPU ' + (i - humans + 1),
+        name: i >= humans ? 'CPU ' + (i - humans + 1) : (i === 0 ? MC.Online && MC.Online.name : guests[i - 1].name) || 'Player ' + (i + 1),
       }));
       // Crowded matches need room to fit every base.
       const mapSize = players.length > 6 ? 'large' : players.length > 4 && size.value === 'small' ? 'medium' : size.value;
       // Orders travel guest -> host -> everyone, so the delay covers a full round trip.
       const worst = Math.max(...guests.map((g) => g.rtt));
       const cfg = {
-        players, humans, mapSize, theme: theme.value, credits: Number(credits.value),
+        players, humans, mapSize, mode: mode.value, matchId: crypto.randomUUID(), theme: theme.value, credits: Number(credits.value),
         superweapons: !!supers.value, crates: !!crates.value, seed: 1 + Math.floor(Math.random() * 99999),
         delay: Math.max(5, Math.min(20, Math.ceil((worst + 100) / (MC.DT * 1000 / MC.PACE)))),
       };
@@ -230,7 +244,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     }, 15000);
     go.onclick = () => {
       if (MC.Audio) MC.Audio.init();
-      send(upstream, { type: 'join', nation: nation.value });
+      send(upstream, { type: 'join', nation: nation.value, name: MC.Online && MC.Online.name });
       go.disabled = nation.disabled = true;
       ui.say('You are in. Waiting for the host to start…');
     };
@@ -250,6 +264,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     match = m;
     startBeat();
     MC.startMatch(cfg, m);
+    if (MC.Online) { MC.Online.unpublish(); MC.Online.matchStarted(cfg, localId); }
   }
 
   // A closed tab or lost connection is often not reported, so both ends check for silence.
@@ -319,6 +334,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
   function hostLeft() {
     match = null;
+    if (MC.Online && MC.session) MC.Online.hostLeft(MC.session.game, MC.session.localId);
     if (MC.goSolo) MC.goSolo();
     note('The host left. The computer has taken over the other armies.');
   }

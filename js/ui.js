@@ -266,6 +266,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const action = (cls, icon, label, fn) => { const b = btn(cls, actions, undefined, fn); svg(icon, b); el('span', null, b, label); return b; };
     action('big-btn', 'target', 'Skirmish', () => { wake(); title.remove(); buildSetup(); });
     action('big-btn', 'link', 'Play with friends', () => { wake(); MC.Net.host(); });
+    action('soft-btn', 'link', 'Account & public lobby', () => { wake(); MC.Online.open(); });
     action('soft-btn', 'book', 'How to play', () => { wake(); showHelp(screen); });
 
     function wake() { audio('init'); applyAudio(); audio('music', true); }
