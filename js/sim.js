@@ -2563,6 +2563,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
     }
   }
 
+  // Lets the title screen battle stage its own armies (matches never call this).
+  MC.stage = { unit: spawnUnit, building: spawnBuilding, nearestFree };
+
   // ───────────────────────── createGame ─────────────────────────
   MC.createGame = function (cfg) {
     const map = cfg.map;

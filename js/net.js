@@ -30,20 +30,29 @@ var MC = globalThis.MC || (globalThis.MC = {});
     if (parent) parent.appendChild(e);
     return e;
   }
-  function openLobby(title) {
+  let stage = null;      // artwork beside the lobby
+  function openLobby(title, nation) {
     closeLobby();
-    lobby = node('div', document.body, undefined, 'net-lobby');
-    const box = node('div', lobby, undefined, 'dialog');
+    stage = MC.Scenery.screen(nation);
+    lobby = stage.root;
+    const box = stage.box;
+    box.classList.add('lobby-box');
+    node('p', box, 'Online battle', 'kicker');
     node('h2', box, title);
     const body = node('div', box, undefined, 'net-body');
     const status = node('p', box, '', 'net-status');
+    status.setAttribute('role', 'status');
     node('button', box, 'Cancel', 'soft-btn').onclick = () => {
       close();
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     };
-    return { body, say: (t) => { status.textContent = t; } };
+    const say = (t) => {
+      status.textContent = t;
+      status.className = 'net-status' + (/problem|could not|not found|closed|full|already started|without you|blocking/i.test(t) ? ' error' : /…$|^Still connecting/.test(t) ? ' busy' : '');
+    };
+    return { body, say };
   }
-  function closeLobby() { if (lobby) lobby.remove(); lobby = null; }
+  function closeLobby() { if (lobby) lobby.remove(); lobby = stage = null; }
   function choice(parent, label, options, value) {
     const row = node('label', parent, undefined, 'net-row');
     node('span', row, label);
@@ -59,6 +68,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const show = () => {
       const n = MC.NATIONS[select.value];
       note.textContent = n.perk + '. ' + MC.DEFS[n.unit].name + ' and champion ' + MC.DEFS[n.champion].name + '.';
+      if (stage) stage.set(select.value);
     };
     select.addEventListener('change', show);
     show();
@@ -99,7 +109,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   /* ---------- host ---------- */
   async function host(options) {
     close();
-    const ui = openLobby('Play with friends');
+    const ui = openLobby('Play with friends', 'skarn');
     const linkRow = node('div', ui.body, undefined, 'net-link');
     const link = node('input', linkRow);
     link.readOnly = true;
@@ -218,7 +228,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   /* ---------- guest ---------- */
   async function join(id) {
     close();
-    const ui = openLobby('Join your friend');
+    const ui = openLobby('Join your friend', 'varkos');
     const nation = choice(ui.body, 'Your nation', nationOptions(), 'varkos');
     nationNote(ui.body, nation);
     const go = node('button', ui.body, 'Join battle', 'big-btn');

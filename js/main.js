@@ -15,6 +15,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   // cfg.players lists every army; net is set for online matches.
   function startMatch(cfg, net) {
     end();
+    if (MC.Showcase) MC.Showcase.stop();
     const size = sizes[cfg.mapSize] || 96;
     const localId = net ? net.localId : 0;
     const players = cfg.players.map((p, i) => Object.assign({}, p, {
@@ -27,6 +28,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const ais = game.players.filter((p) => p.isAI).map((p) => MC.AI.create(game, p.id, p.difficulty));
     const ui = MC.UI.create(game, renderer, localId);
     session = MC.session = { game, ais, ui, net, localId, acc: 0, stalled: 0 };
+    // Online matches begin at once; the briefing card just fades away over the first moments.
+    if (net) MC.UI.loading(players[localId].nation, players[localId].color, players.filter((p, i) => i !== localId && p.team !== players[localId].team).map((p) => p.nation)).done(900);
   }
 
   // Skirmish against the computer, from the menu.
@@ -99,6 +102,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   window.addEventListener('hashchange', joinFromLink);
   window.addEventListener('resize', () => renderer.resize());
   renderer.resize();
+  if (MC.Showcase) MC.Showcase.init(renderer);
   MC.UI.showMenu(start);
   joinFromLink();
   requestAnimationFrame(frame);

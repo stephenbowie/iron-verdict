@@ -247,51 +247,135 @@ var MC = globalThis.MC || (globalThis.MC = {});
     return () => cancelAnimationFrame(raf);
   }
 
+  const Art = () => MC.Scenery;
+  // A short sweep of light between screens.
+  function wipe() {
+    const w = el('div', 'wipe', document.body);
+    setTimeout(() => w.remove(), 650);
+  }
+
+  const TIPS = [
+    'Power first. No power, no defences.',
+    'A refinery ships with a hauler. Guard it with your life.',
+    'Champions return after falling, and grow stronger each level.',
+    'Press A, then click, to attack-move. Your army will fight on the way.',
+    'Ctrl + 1 to 9 saves a control group. Tap the number twice to jump to it.',
+    'A radar turns on the minimap. Lose power and it goes dark.',
+    'Engineers capture pumpjacks, hospitals and watchtowers.',
+    'Superweapons announce themselves. Scatter when you hear the warning.',
+  ];
+  // Full-screen briefing shown while a battle is being built. Returns { progress, done }.
+  function loading(nationId, color, foes) {
+    for (const old of document.querySelectorAll('.loading')) old.remove();
+    const n = MC.NATIONS[nationId] || MC.NATIONS.skarn;
+    const box = el('div', 'loading', document.body);
+    Art().mount(box, n.id, { color, xAt: 0.64, frac: 0.5, footAt: 0.84 });
+    const text = el('div', 'loading-text', box);
+    text.appendChild(Art().emblem(n.id));
+    el('p', 'kicker', text, MC.FACTIONS[n.faction].name);
+    el('h2', null, text, n.name);
+    el('p', 'loading-lead', text, MC.DEFS[n.champion].name + ' leads your army');
+    if (foes && foes.length) {
+      const vs = el('div', 'loading-foes', text);
+      el('span', null, vs, 'Against');
+      for (const f of foes) { const e = Art().emblem(f); e.setAttribute('aria-label', MC.NATIONS[f].name); vs.appendChild(e); }
+    }
+    const foot = el('div', 'loading-foot', box);
+    el('p', 'loading-tip', foot, 'Tip: ' + TIPS[Math.floor(Math.random() * TIPS.length)]);
+    const bar = el('div', 'loading-bar', foot), fill = el('i', null, bar);
+    const step = el('p', 'loading-step', foot, 'Mobilising forces');
+    const progress = (p, label) => { fill.style.transform = 'scaleX(' + p + ')'; if (label) step.textContent = label; };
+    progress(0.15);
+    return {
+      progress,
+      done(after) {
+        progress(1, 'Engaging');
+        setTimeout(() => { box.classList.add('out'); setTimeout(() => box.remove(), 500); }, after || 0);
+      },
+    };
+  }
+
+  let introSeen = false;
+  function intro(screen) {
+    if (introSeen) return;
+    introSeen = true;
+    const box = el('div', 'intro', screen);
+    box.appendChild(Art().emblem('ember', 'intro-mark'));
+    const logo = el('div', 'logo', box);
+    el('span', null, logo, 'IRON');
+    el('span', null, logo, 'VERDICT');
+    el('p', null, box, 'Total war. No quarter.');
+    const end = () => box.remove();
+    box.addEventListener('pointerdown', end);
+    setTimeout(end, 2300);
+  }
+
   function showMenu(onStart) {
     if (onStart) startCallback = onStart;
     const host = root();
     host.innerHTML = '';
     document.body.classList.remove('in-game');
-    const screen = el('div', 'menu', host);
-    const stop = backdrop(el('canvas', 'menu-bg', screen));
+    const screen = el('div', 'menu title', host);
+    let still = null;
+    if (MC.Showcase && MC.Showcase.start(screen)) screen.classList.add('live');
+    else still = backdrop(el('canvas', 'menu-bg', screen));
+    const leave = () => { if (still) still(); if (MC.Showcase) MC.Showcase.stop(); };
 
-    const title = el('div', 'title-screen', screen);
-    const crest = el('div', null, title);
-    svg('emblem', crest).classList.add('emblem');
-    const logo = el('h1', 'logo', title);
+    const rail = el('div', 'title-rail', screen);
+    const brand = el('div', 'brand', rail);
+    svg('emblem', brand).classList.add('emblem');
+    const logo = el('h1', 'logo', brand);
     el('span', null, logo, 'IRON');
     el('span', null, logo, 'VERDICT');
-    el('p', 'tagline', title, 'Total war. No quarter.');
-    const actions = el('div', 'menu-actions', title);
-    const action = (cls, icon, label, fn) => { const b = btn(cls, actions, undefined, fn); svg(icon, b); el('span', null, b, label); return b; };
-    action('big-btn', 'target', 'Skirmish', () => { wake(); title.remove(); buildSetup(); });
-    action('big-btn', 'link', 'Play with friends', () => { wake(); MC.Net.host(); });
-    action('soft-btn', 'link', 'Account & public lobby', () => { wake(); MC.Online.open(); });
-    action('soft-btn', 'book', 'How to play', () => { wake(); showHelp(screen); });
+    el('p', 'tagline', brand, 'Total war. No quarter.');
+    const actions = el('nav', 'menu-actions', rail);
+    const action = (cls, type, color, label, sub, fn) => {
+      const b = btn('menu-item ' + cls, actions, undefined, fn);
+      Art().portrait(el('span', 'menu-thumb', b), type, 66, color);
+      const t = el('span', 'menu-label', b);
+      el('b', null, t, label);
+      el('small', null, t, sub);
+      return b;
+    };
+    action('primary', 'e_apoc', '#e8352e', 'Skirmish', 'Command an army against the computer', () => { wake(); wipe(); buildSetup(); });
+    action('', 'u_petrel', '#2f8fff', 'Play with friends', 'Send one link. Up to 8 commanders', () => { wake(); MC.Net.host(); });
+    action('', 'c_vane', '#2f8fff', 'Account & public lobby', 'Ranked games, history and ratings', () => { wake(); MC.Online.open(); });
+    action('', 'c_sahra', '#f5b301', 'How to play', 'The field manual', () => { wake(); showHelp(screen); });
+    const nations = el('div', 'title-nations', rail);
+    for (const n of Object.values(MC.NATIONS)) { const e = Art().emblem(n.id); nations.appendChild(e); }
+    el('p', 'title-caption', screen, screen.classList.contains('live') ? 'Live engagement · Skarn Highlands against Varkos' : 'Eight nations. One verdict.');
+    intro(screen);
 
     function wake() { audio('init'); applyAudio(); audio('music', true); }
 
     function buildSetup() {
+      rail.style.display = 'none';
       const panel = el('div', 'setup', screen);
-      el('h2', null, panel, 'Operation briefing');
-      const cols = el('div', 'setup-cols', panel);
-      const left = el('div', 'setup-col', cols), right = el('div', 'setup-col', cols);
+      const header = el('header', 'setup-head', panel);
+      el('h2', null, header, 'Operation briefing');
+      el('p', null, header, 'Choose your nation, your war and your enemies');
+      const body = el('div', 'setup-cols', panel);
+      const stage = el('div', 'setup-art', body);
+      const left = el('div', 'setup-col army', body), right = el('div', 'setup-col', body);
 
       el('label', null, left, 'Your army');
       const picker = el('div', 'nation-pick', left);
       if (!MC.NATIONS[setup.nation]) setup.nation = MC.defaultNation(setup.faction);
       if (!MC.PLAYER_COLORS.includes(setup.color)) setup.color = MC.PLAYER_COLORS[0];
+      const hero = Art().mount(stage, setup.nation, { color: setup.color, frac: 0.5, footAt: 0.76 });
+      const caption = el('div', 'art-caption', stage);
       const cardList = [];
       for (const f of Object.values(MC.FACTIONS)) {
         el('h3', 'nation-faction', picker, f.name);
         const cards = el('div', 'nations', picker);
         for (const n of Object.values(MC.NATIONS).filter((x) => x.faction === f.id)) {
           const c = btn('nation', cards, undefined, () => { setup.nation = n.id; refresh(); });
-          const art = el('canvas', 'nation-art', c);
+          c.style.setProperty('--tint', Art().accentOf(n.id));
+          c.appendChild(Art().emblem(n.id));
           el('b', null, c, n.name);
           el('small', null, c, n.perk);
           c.title = n.blurb;
-          cardList.push({ c, art, n });
+          cardList.push({ c, n });
         }
       }
       const brief = el('div', 'nation-brief', left);
@@ -304,23 +388,39 @@ var MC = globalThis.MC || (globalThis.MC = {});
         return b;
       });
       function refresh() {
-        cardList.forEach(({ c, art, n }) => {
-          setClass(c, 'on', setup.nation === n.id);
-          icon(art, n.champion, 44, setup.color);
-        });
+        cardList.forEach(({ c, n }) => setClass(c, 'on', setup.nation === n.id));
         const n = MC.NATIONS[setup.nation], champ = MC.DEFS[n.champion], unit = MC.DEFS[n.unit];
         setup.faction = n.faction;
+        panel.style.setProperty('--tint', Art().accentOf(n.id));
+        hero.set(n.id, { color: setup.color });
+        caption.textContent = '';
+        caption.appendChild(Art().emblem(n.id));
+        const words = el('div', null, caption);
+        el('small', null, words, MC.FACTIONS[n.faction].name + ' champion');
+        el('b', null, words, champ.name);
+        el('span', null, words, champ.desc.replace('Champion. ', ''));
         brief.innerHTML = '';
         el('p', null, brief, n.blurb + ' Special unit: ' + unit.name + '. ' + unit.desc);
-        el('p', null, brief, 'Champion: ' + champ.name + '. ' + champ.desc.replace('Champion. ', ''));
         for (const a of champ.abilities) el('p', 'nation-ability', brief, a.name + ': ' + a.desc);
         sw.forEach((b, i) => setClass(b, 'on', MC.PLAYER_COLORS[i] === setup.color));
       }
       refresh();
 
-      el('label', null, left, 'Hostiles');
-      const list = el('div', 'opps', left);
-      const add = btn('soft-btn small', left, '+ Add hostile', () => {
+      const option = (parent, title) => { const f = el('div', 'field', parent); el('label', null, f, title); return f; };
+      segmented(option(right, 'Map size'), [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], () => setup.mapSize, (v) => { setup.mapSize = v; });
+      segmented(option(right, 'Theatre'), [['meadow', 'Lowlands'], ['snow', 'Frozen'], ['desert', 'Desert'], ['islands', 'Islands']], () => setup.theme, (v) => { setup.theme = v; });
+      segmented(option(right, 'War funds'), [[5000, '5,000'], [10000, '10,000'], [20000, '20,000'], [50000, '50,000']], () => setup.credits, (v) => { setup.credits = v; });
+      const pair = el('div', 'field-pair', right);
+      segmented(option(pair, 'Superweapons'), [[true, 'On'], [false, 'Off']], () => setup.superweapons, (v) => { setup.superweapons = v; });
+      segmented(option(pair, 'Supply drops'), [[true, 'On'], [false, 'Off']], () => setup.crates, (v) => { setup.crates = v; });
+      const seedRow = option(right, 'Map seed');
+      const seed = el('input', 'seed', seedRow);
+      seed.type = 'number'; seed.min = '1'; seed.value = setup.seed; seed.placeholder = 'Random';
+      seed.addEventListener('input', () => { setup.seed = seed.value; });
+
+      el('label', null, right, 'Hostiles');
+      const list = el('div', 'opps', right);
+      const add = btn('soft-btn small', right, '+ Add hostile', () => {
         setup.opponents.push({ nation: 'random', difficulty: 'normal' }); renderOpps();
       });
       function select(parent, options, value, onChange) {
@@ -346,23 +446,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
       }
       renderOpps();
 
-      el('label', null, right, 'Map size');
-      segmented(right, [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], () => setup.mapSize, (v) => { setup.mapSize = v; });
-      el('label', null, right, 'Theatre');
-      segmented(right, [['meadow', 'Lowlands'], ['snow', 'Frozen'], ['desert', 'Desert'], ['islands', 'Islands']], () => setup.theme, (v) => { setup.theme = v; });
-      el('label', null, right, 'War funds');
-      segmented(right, [[5000, '5,000'], [10000, '10,000'], [20000, '20,000'], [50000, '50,000']], () => setup.credits, (v) => { setup.credits = v; });
-      el('label', null, right, 'Superweapons');
-      segmented(right, [[true, 'On'], [false, 'Off']], () => setup.superweapons, (v) => { setup.superweapons = v; });
-      el('label', null, right, 'Supply drops');
-      segmented(right, [[true, 'On'], [false, 'Off']], () => setup.crates, (v) => { setup.crates = v; });
-      el('label', null, right, 'Map seed (blank = random)');
-      const seed = el('input', 'seed', right);
-      seed.type = 'number'; seed.min = '1'; seed.value = setup.seed;
-      seed.addEventListener('input', () => { setup.seed = seed.value; });
-
       const foot = el('div', 'setup-foot', panel);
-      btn('soft-btn', foot, 'Back', () => { stop(); showMenu(); });
+      btn('soft-btn', foot, 'Back', () => { leave(); wipe(); showMenu(); });
       btn('soft-btn', foot, 'How to play', () => showHelp(screen));
       btn('big-btn', foot, 'Deploy forces', () => {
         try { localStorage.setItem('mochi.setup', JSON.stringify(setup)); } catch (e) { /* ignore */ }
@@ -377,10 +462,25 @@ var MC = globalThis.MC || (globalThis.MC = {});
             return { nation, faction: MC.NATIONS[nation].faction, difficulty: o.difficulty };
           }),
         };
-        stop();
+        leave();
+        const card = loading(cfg.nation, cfg.color, cfg.opponents.map((o) => o.nation));
         host.innerHTML = '';
-        el('div', 'loading', host, 'Mobilising forces…');
-        setTimeout(() => startCallback(cfg), 30);
+        setTimeout(() => {
+          card.progress(0.55, 'Surveying the battlefield');
+          setTimeout(() => {
+            try { startCallback(cfg); card.done(500); }
+            catch (e) {
+              console.error(e);
+              card.done();
+              showMenu();
+              const oops = el('div', 'shade', root());
+              const box = el('div', 'dialog', oops);
+              el('h2', null, box, 'Deployment failed');
+              el('p', 'net-status error', box, 'The battle could not be started: ' + e.message);
+              btn('big-btn', box, 'Back', () => oops.remove());
+            }
+          }, 350);
+        }, 450);
       });
     }
   }
@@ -395,8 +495,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
   function showHelp(parent, onClose) {
     const shade = el('div', 'shade help-shade', parent);
     const box = el('div', 'dialog help', shade);
-    el('h2', null, box, 'Field manual');
-    el('p', 'help-intro', box, 'Harvest ore, hold the power grid, build your war machine and annihilate every enemy base.');
+    const banner = el('div', 'help-banner', box);
+    Art().mount(banner, 'norvale', { xAt: 0.82, frac: 0.78, footAt: 0.94 });
+    el('h2', null, banner, 'Field manual');
+    el('p', 'help-intro', banner, 'Harvest ore, hold the power grid, build your war machine and annihilate every enemy base.');
     const grid = el('div', 'help-grid', box);
     for (const [head, rows] of HELP) {
       const sec = el('section', null, grid);
@@ -442,6 +544,15 @@ var MC = globalThis.MC || (globalThis.MC = {});
     /* ----- DOM ----- */
     const hud = el('div', 'hud', host);
     const side = el('aside', 'sidebar', hud);
+    const myNation = MC.NATIONS[me.nation];
+    if (myNation) {
+      const plate = el('div', 'side-id', side);
+      plate.style.setProperty('--tint', Art().accentOf(me.nation));
+      plate.appendChild(Art().emblem(me.nation));
+      const words = el('div', null, plate);
+      el('b', null, words, myNation.name);
+      el('small', null, words, MC.FACTIONS[myNation.faction].name);
+    }
     const head = el('div', 'side-head', side);
     const credits = el('div', 'credits', head);
     el('i', 'funds-mark', credits, '$');
@@ -1320,7 +1431,16 @@ var MC = globalThis.MC || (globalThis.MC = {});
       if (!want) return;
       keys.clear(); drag = null; pan = null; view.dragRect = null; hideTip();
       pauseShade = el('div', 'shade', host);
-      const box = el('div', 'dialog', pauseShade);
+      const card = el('div', 'dialog pause', pauseShade);
+      const art = el('div', 'pause-art', card);
+      const nationId = MC.NATIONS[me.nation] ? me.nation : 'skarn';
+      Art().mount(art, nationId, { color: me.color, frac: 0.5, footAt: 0.82 });
+      const caption = el('div', 'art-caption', art);
+      caption.appendChild(Art().emblem(nationId));
+      const words = el('div', null, caption);
+      el('small', null, words, 'Battle time ' + clock(game.time));
+      el('b', null, words, MC.NATIONS[nationId].name);
+      const box = el('div', 'pause-body', card);
       el('h2', null, box, 'Operations paused');
       const pct = (v) => Math.round(v * 100) + '%';
       slider(box, 'Game speed', 0.5, 3, 0.25, ui.speed, (v) => v + '×', (v) => { ui.speed = settings.speed = v; saveSettings(); });
@@ -1340,27 +1460,43 @@ var MC = globalThis.MC || (globalThis.MC = {});
       hideTip(); cancelModes();
       if (pauseShade) { pauseShade.remove(); pauseShade = null; ui.paused = false; }
       const shade = el('div', 'shade end ' + (win ? 'win' : 'lose'), host);
-      for (let i = 0; i < 60; i++) {
+      const nationId = MC.NATIONS[me.nation] ? me.nation : 'skarn';
+      Art().mount(shade, nationId, { mode: win ? 'victory' : 'defeat', color: me.color, xAt: 0.27, frac: 0.52, footAt: 0.84 });
+      for (let i = 0; i < 50; i++) {
         const c = el('i', 'ember', shade);
         c.style.left = Math.random() * 100 + '%';
         c.style.animationDelay = Math.random() * 3 + 's';
         c.style.animationDuration = 2.5 + Math.random() * 2.5 + 's';
       }
-      const box = el('div', 'dialog wide', shade);
+      const box = el('div', 'end-panel', shade);
+      box.appendChild(Art().emblem(nationId));
+      el('p', 'kicker', box, MC.NATIONS[nationId].name);
       el('h2', 'end-title', box, win ? 'Victory' : 'Defeat');
-      el('p', null, box, (win ? 'The enemy has been annihilated. ' : 'Your forces have been wiped out. ') + 'Battle time ' + clock(game.time));
-      const table = el('table', 'stats', box);
+      el('p', 'end-line', box, win ? 'The enemy has been annihilated.' : 'Your forces have been wiped out.');
+      const s = me.stats || {};
+      const tiles = el('div', 'end-tiles', box);
+      for (const [label, value] of [['Battle time', clock(game.time)], ['Enemies destroyed', s.killed || 0], ['Forces lost', s.lost || 0], ['Ore earned', Math.round(s.earned || 0).toLocaleString('en-US')]]) {
+        const t = el('div', 'end-tile', tiles);
+        el('b', null, t, String(value));
+        el('small', null, t, label);
+      }
+      const table = el('table', 'stats', el('div', 'stats-wrap', box));
       const hr = el('tr', null, table);
       for (const h of ['Commander', 'Built', 'Lost', 'Defeated', 'Earned']) el('th', null, hr, h);
+      const most = Math.max(1, ...game.players.map((p) => (p.stats && p.stats.killed) || 0));
       for (const p of game.players) {
         const tr = el('tr', null, table);
         const name = el('td', null, tr, p.name + (p.defeated ? ' (KIA)' : ''));
         name.style.color = p.color;
-        const s = p.stats || {};
-        for (const v of [s.built, s.lost, s.killed, Math.round(s.earned || 0)]) el('td', null, tr, String(v || 0));
+        const q = p.stats || {};
+        [q.built, q.lost, q.killed, Math.round(q.earned || 0)].forEach((v, i) => {
+          const td = el('td', null, tr, String(v || 0));
+          if (i === 2) { td.className = 'bar'; td.style.setProperty('--share', ((v || 0) / most * 100) + '%'); td.style.setProperty('--tone', p.color); }
+        });
       }
-      if (canWatch) btn('soft-btn', box, 'Observe the field', () => shade.remove());
-      btn('big-btn', box, 'Back to menu', quit);
+      const row = el('div', 'end-actions', box);
+      if (canWatch) btn('soft-btn', row, 'Observe the field', () => shade.remove());
+      btn('big-btn', row, 'Back to menu', () => { wipe(); quit(); });
     }
 
     /* ----- per frame ----- */
@@ -1455,5 +1591,5 @@ var MC = globalThis.MC || (globalThis.MC = {});
     return ui;
   }
 
-  MC.UI = { showMenu, create };
+  MC.UI = { showMenu, create, loading };
 })();

@@ -67,22 +67,42 @@ var MC = globalThis.MC || (globalThis.MC = {});
     panel = null;
   }
 
-  function frame(title) {
+  // Full-screen page. say(text, kind): kind is 'error', 'ok' or 'busy'.
+  function frame(title, nation, kicker) {
     closePanel();
-    panel = node('div', document.body, undefined, 'net-lobby');
-    const box = node('div', panel, undefined, 'dialog online-box');
+    const page = MC.Scenery.screen(nation || 'skarn');
+    panel = page.root;
+    const box = page.box;
+    box.classList.add('online-box');
+    if (kicker) node('p', box, kicker, 'kicker');
     node('h2', box, title);
     const body = node('div', box, undefined, 'net-body');
     const status = node('p', box, '', 'net-status');
-    button(box, 'Close', closePanel, 'soft-btn');
-    return { body, say: (t) => { status.textContent = t; } };
+    status.setAttribute('role', 'status');
+    button(box, 'Back to menu', closePanel, 'soft-btn');
+    return { body, box, say: (t, kind) => { status.textContent = t; status.className = 'net-status' + (kind ? ' ' + kind : ''); } };
   }
 
+  // The service's own wording, made plain.
+  const PLAIN = [
+    [/invalid login credentials/i, 'Wrong email or password.'],
+    [/email not confirmed/i, 'Your email is not verified yet. Click the link we sent you, or resend it below.'],
+    [/already registered|already exists|duplicate key/i, 'That email or commander name is already taken.'],
+    [/database error saving new user/i, 'That commander name is already taken. Try another.'],
+    [/rate limit|for security purposes|too many/i, 'Too many attempts. Wait a minute, then try again.'],
+    [/failed to fetch|networkerror|load failed/i, 'No connection to the account service. Check your internet.'],
+  ];
+  const friendly = (m) => { const hit = PLAIN.find(([re]) => re.test(m)); return hit ? hit[1] : m; };
+
   async function open() {
-    const ui = frame('Online command');
-    if (!configured) { ui.say('Accounts are not set up yet. Add the Supabase details in js/config.js.'); return; }
-    ui.say('Connecting…');
-    try { await load(); await loadProfile(); } catch (e) { ui.say(e.message); return; }
+    const ui = frame('Online command', 'skarn', 'Secure channel');
+    if (!configured) { ui.say('Accounts are not set up yet. Add the Supabase details in js/config.js.', 'error'); return; }
+    ui.say('Connecting…', 'busy');
+    try { await load(); await loadProfile(); } catch (e) {
+      ui.say(friendly(e.message), 'error');
+      button(ui.body, 'Try again', open, 'big-btn');
+      return;
+    }
     if (!panel) return;
     if (recovering) newPassword();
     else if (user) home();
@@ -97,9 +117,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
       ev.preventDefault();
       const b = f.querySelector('.big-btn');
       b.disabled = true;
-      ui.say('Working…');
-      try { await onSubmit(); } catch (e) { ui.say(e.message); }
+      b.classList.add('busy');
+      ui.say('Working…', 'busy');
+      try { await onSubmit(); } catch (e) { ui.say(friendly(e.message), 'error'); }
       b.disabled = false;
+      b.classList.remove('busy');
     };
     return { f, submit };
   }
@@ -107,8 +129,53 @@ var MC = globalThis.MC || (globalThis.MC = {});
   // Email links can't open a file on disk, so local runs fall back to the Site URL set in Supabase.
   const here = () => (location.protocol === 'file:' ? undefined : location.origin + location.pathname);
 
+  // Advice only; the rules are the 8 character minimum and whatever the service enforces.
+  function strength(parent, input) {
+    const meter = node('div', parent, undefined, 'strength');
+    const bar = node('div', meter, undefined, 'strength-bar');
+    for (let i = 0; i < 4; i++) node('i', bar);
+    const text = node('span', meter, 'Use 8 or more characters');
+    input.addEventListener('input', () => {
+      const v = input.value;
+      const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(v)).length;
+      const score = !v ? 0 : v.length < 8 ? 1 : Math.min(4, 1 + (kinds > 1) + (kinds > 2 || v.length >= 16) + (v.length >= 12));
+      meter.dataset.score = score;
+      text.textContent = !v ? 'Use 8 or more characters' : v.length < 8 ? (8 - v.length) + ' more characters needed'
+        : ['', 'Weak: add length or mix it up', 'Fair', 'Good', 'Strong'][score];
+    });
+  }
+
+  async function resetLink(address) {
+    const { error } = await db.auth.resetPasswordForEmail(address, { redirectTo: here() });
+    if (error) throw new Error(error.message);
+  }
+  async function verifyLink(address) {
+    const { error } = await db.auth.resend({ type: 'signup', email: address, options: { emailRedirectTo: here() } });
+    if (error) throw new Error(error.message);
+  }
+
+  // kind: 'verify' (new account) or 'reset' (forgotten password).
+  function checkEmail(address, kind) {
+    const reset = kind === 'reset';
+    const ui = frame('Check your email', 'caldera', reset ? 'Password reset' : 'One step left');
+    const mail = node('div', ui.body, undefined, 'mail-mark');
+    mail.innerHTML = '<svg viewBox="0 0 64 48" aria-hidden="true"><path d="M3 5h58v38H3zM3 6l29 23L61 6M3 43l21-20M61 43L40 23"/></svg>';
+    node('p', ui.body, reset ? 'We sent a password reset link to' : 'We sent a verification link to', 'mail-text');
+    node('p', ui.body, address, 'mail-address');
+    node('p', ui.body, reset ? 'Open it to choose a new password.' : 'Click the link to verify your account, then sign in.', 'mail-text');
+    node('p', ui.body, 'Nothing there? Look in your spam folder.', 'net-nation');
+    const again = button(ui.body, 'Send it again', async () => {
+      again.disabled = true;
+      ui.say('Sending…', 'busy');
+      try { await (reset ? resetLink : verifyLink)(address); ui.say('Sent. It can take a minute to arrive.', 'ok'); }
+      catch (e) { ui.say(friendly(e.message), 'error'); }
+      again.disabled = false;
+    });
+    button(ui.body, 'Back to sign in', signIn, 'big-btn');
+  }
+
   function signIn() {
-    const ui = frame('Sign in');
+    const ui = frame('Sign in', 'skarn', 'Welcome back, commander');
     let email, pass;
     const { f, submit } = form(ui, 'Sign in', async () => {
       check(await db.auth.signInWithPassword({ email: email.value.trim(), password: pass.value }));
@@ -121,41 +188,44 @@ var MC = globalThis.MC || (globalThis.MC = {});
     pass = field(f, 'Password', 'password', 'current-password');
     email.required = pass.required = true;
     submit();
-    button(ui.body, 'Create an account', signUp);
-    button(ui.body, 'Forgot password', async () => {
-      if (!email.value.trim()) return ui.say('Type your email first.');
-      const { error } = await db.auth.resetPasswordForEmail(email.value.trim(), { redirectTo: here() });
-      ui.say(error ? error.message : 'Check your email for a reset link.');
-    });
-    button(ui.body, 'Resend verification email', async () => {
-      if (!email.value.trim()) return ui.say('Type your email first.');
-      const { error } = await db.auth.resend({ type: 'signup', email: email.value.trim(), options: { emailRedirectTo: here() } });
-      ui.say(error ? error.message : 'Verification email sent.');
-    });
+    const links = node('div', ui.body, undefined, 'net-links');
+    const send = async (fn, kind) => {
+      const address = email.value.trim();
+      if (!address) { email.focus(); return ui.say('Type your email first.', 'error'); }
+      ui.say('Sending…', 'busy');
+      try { await fn(address); checkEmail(address, kind); } catch (e) { ui.say(friendly(e.message), 'error'); }
+    };
+    button(links, 'Forgot password', () => send(resetLink, 'reset'), 'text-btn');
+    button(links, 'Resend verification email', () => send(verifyLink, 'verify'), 'text-btn');
+    node('p', ui.body, 'New here?', 'net-or');
+    button(ui.body, 'Create an account', signUp, 'soft-btn');
   }
 
   function signUp() {
-    const ui = frame('Create account');
+    const ui = frame('Create account', 'varkos', 'Enlist');
     let name, email, pass;
     const { f, submit } = form(ui, 'Create account', async () => {
       if (!/^[A-Za-z0-9_]{3,20}$/.test(name.value)) throw new Error('Name: 3 to 20 letters, numbers or _.');
-      const res = await db.auth.signUp({ email: email.value.trim(), password: pass.value, options: { data: { username: name.value }, emailRedirectTo: here() } });
+      const address = email.value.trim();
+      const res = await db.auth.signUp({ email: address, password: pass.value, options: { data: { username: name.value }, emailRedirectTo: here() } });
       check(res);
       if (res.data.session) { user = res.data.session.user; await loadProfile(); home(); }
-      else ui.say('Check your email and click the link to verify your account, then sign in.');
+      else checkEmail(address, 'verify');
     });
     name = field(f, 'Commander name', 'text', 'username');
     email = field(f, 'Email', 'email', 'email');
     pass = field(f, 'Password (8+)', 'password', 'new-password');
     name.required = email.required = pass.required = true;
+    name.maxLength = 20;
     pass.minLength = 8;
+    strength(f, pass);
     node('p', f, 'Your email is used only to sign you in. Other players see your commander name.', 'net-nation');
     submit();
-    button(ui.body, 'I already have an account', signIn);
+    button(ui.body, 'I already have an account', signIn, 'text-btn');
   }
 
   function newPassword() {
-    const ui = frame('New password');
+    const ui = frame('New password', 'norvale', 'Password reset');
     let pass;
     const { f, submit } = form(ui, 'Save password', async () => {
       check(await db.auth.updateUser({ password: pass.value }));
@@ -166,18 +236,32 @@ var MC = globalThis.MC || (globalThis.MC = {});
     pass = field(f, 'New password (8+)', 'password', 'new-password');
     pass.required = true;
     pass.minLength = 8;
+    strength(f, pass);
     submit();
   }
 
   /* ---------- lobby, history, ranking ---------- */
   async function home() {
-    const ui = frame(profile ? profile.username : 'Online command');
-    if (profile) node('p', ui.body, 'Rating ' + profile.rating + ' · ' + profile.wins + ' wins · ' + profile.losses + ' losses', 'net-status');
+    const ui = frame(profile ? profile.username : 'Online command', 'tundrak', 'Signed in');
+    if (profile) {
+      const card = node('div', ui.body, undefined, 'rank-card');
+      const badge = MC.Scenery.rank(profile.rating);
+      card.appendChild(badge.node);
+      const words = node('div', card);
+      node('small', words, 'Rank');
+      node('b', words, badge.name);
+      for (const [label, value] of [['Rating', profile.rating], ['Wins', profile.wins], ['Losses', profile.losses]]) {
+        const t = node('div', card, undefined, 'rank-stat');
+        node('b', t, String(value));
+        node('small', t, label);
+      }
+    }
     const tabs = node('div', ui.body, undefined, 'online-tabs');
     for (const [id, label] of [['lobby', 'Public lobby'], ['history', 'My games'], ['ranking', 'Ranking']]) {
       button(tabs, label, () => { view = id; home(); }, view === id ? 'soft-btn small on' : 'soft-btn small');
     }
     const list = node('div', ui.body, undefined, 'online-list');
+    node('p', list, 'Loading…', 'net-status busy');
     button(ui.body, 'Sign out', async () => { await unpublish(); await db.auth.signOut(); user = profile = null; signIn(); });
     db.rpc('settle_pending').then(() => {});
 
@@ -187,7 +271,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const { data, error } = await db.rpc('open_rooms');
         if (!list.isConnected) return;
         list.textContent = '';
-        if (error) return ui.say(error.message);
+        if (error) return ui.say(friendly(error.message), 'error');
         if (!data.length) node('p', list, 'No open games right now. Host one!', 'net-nation');
         for (const r of data) {
           const row = node('div', list, undefined, 'online-row');
@@ -201,7 +285,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const { data, error } = await db.from('match_players')
         .select('result, rating_before, rating_after, nation, matches(mode, theme, status, created_at)')
         .eq('user_id', user.id).limit(200);
-      if (error) return ui.say(error.message);
+      if (error) return ui.say(friendly(error.message), 'error');
+      list.textContent = '';
       data.sort((a, b) => b.matches.created_at.localeCompare(a.matches.created_at));
       if (!data.length) node('p', list, 'No games yet. Ranked games are online matches between signed-in players.', 'net-nation');
       for (const g of data.slice(0, 50)) {
@@ -214,7 +299,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     } else {
       const { data, error } = await db.from('profiles').select('username, rating, wins, losses')
         .order('rating', { ascending: false }).limit(50);
-      if (error) return ui.say(error.message);
+      if (error) return ui.say(friendly(error.message), 'error');
+      list.textContent = '';
       data.forEach((p, i) => {
         const row = node('div', list, undefined, 'online-row');
         node('span', row, (i + 1) + '. ' + p.username);

@@ -4,44 +4,368 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Player admin</title>
+  <meta name="color-scheme" content="dark">
+  <title>Iron Verdict — Command Console</title>
   <style>
-    body { margin: 0; padding: 24px; background: #0e1013; color: #e8eaed; font: 14px system-ui, sans-serif; }
-    h1 { margin: 0 0 16px; font-size: 22px; letter-spacing: .1em; text-transform: uppercase; }
-    input, button { font: inherit; padding: 7px 10px; background: #1b1f25; color: inherit; border: 1px solid #333a44; border-radius: 4px; }
-    button { cursor: pointer; }
-    button:hover { border-color: #ffc53d; }
-    form { display: flex; flex-direction: column; gap: 10px; max-width: 320px; }
-    .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
-    .wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; white-space: nowrap; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #252a32; }
-    th { color: #ffc53d; font-size: 12px; text-transform: uppercase; }
-    td button { margin-right: 4px; padding: 4px 8px; font-size: 12px; }
-    #msg { color: #ffc53d; min-height: 1.4em; }
+    :root {
+      --ink: #e6ebee; --soft: #8b979f; --faint: #5d6870; --steel-lo: #0a0d10;
+      --line: rgba(160, 182, 198, .16); --line-hi: rgba(180, 204, 222, .32);
+      --panel: linear-gradient(180deg, rgba(27, 33, 39, .94), rgba(11, 14, 17, .96));
+      --amber: #f2b33d; --amber-glow: rgba(242, 179, 61, .35);
+      --red: #e0432c; --green: #7ccc55; --cyan: #45c8e0;
+      --shadow: 0 18px 48px rgba(0, 0, 0, .6), 0 3px 10px rgba(0, 0, 0, .45);
+      --edge: inset 0 1px 0 rgba(255, 255, 255, .07), inset 0 -1px 0 rgba(0, 0, 0, .45);
+      --bevel: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+      --display: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", "Segoe UI", system-ui, sans-serif;
+      --heavy: "Impact", "Haettenschweiler", "Bahnschrift", sans-serif;
+      --text: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+      --ease: cubic-bezier(.2, .8, .2, 1);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     [hidden] { display: none !important; }
+    html { background: #07090b; }
+    body { min-height: 100vh; color: var(--ink); font: 14px var(--display); letter-spacing: .02em; -webkit-font-smoothing: antialiased; }
+    #sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; }
+    body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, .7) 100%), repeating-linear-gradient(0deg, transparent 0 3px, rgba(255, 255, 255, .014) 3px 4px); }
+    body.in::before { background: linear-gradient(rgba(5, 7, 9, .55), rgba(5, 7, 9, .82)); }
+    .ember { position: fixed; bottom: -12px; width: 2px; height: 6px; border-radius: 2px; background: #ffa344; box-shadow: 0 0 7px 2px rgba(255, 90, 20, .65); animation: drift linear infinite; pointer-events: none; z-index: -1; }
+
+    button, input { font: inherit; color: inherit; letter-spacing: inherit; }
+    button { border: 1px solid var(--line); cursor: pointer; border-radius: 3px; background: linear-gradient(180deg, #2a323a, #171c21); box-shadow: var(--edge), 0 2px 5px rgba(0, 0, 0, .35);
+      font-weight: 700; text-transform: uppercase; letter-spacing: .12em; transition: filter .18s, border-color .18s, transform .14s var(--ease); }
+    button:hover:not(:disabled) { filter: brightness(1.22); border-color: var(--line-hi); }
+    button:active:not(:disabled) { transform: translateY(1px) scale(.985); }
+    button:disabled { opacity: .4; cursor: default; }
+    button:focus-visible, input:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+    input { width: 100%; min-width: 0; background: var(--steel-lo); border: 1px solid var(--line); border-radius: 3px; padding: 12px 14px; box-shadow: inset 0 2px 6px rgba(0, 0, 0, .55); font-family: var(--text); letter-spacing: 0; }
+    input:hover { border-color: var(--line-hi); }
+    .glyph { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+    .big { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 15px 34px; font-size: 16px; letter-spacing: .24em; color: #fff; border: 0; border-radius: 0; clip-path: var(--bevel);
+      background: linear-gradient(180deg, #e4533a, #b52a1a 52%, #7d140b); box-shadow: inset 0 1px 0 rgba(255, 200, 180, .5), inset 0 -3px 0 rgba(0, 0, 0, .3), inset 0 0 0 1px rgba(255, 130, 100, .28); text-shadow: 0 1px 2px rgba(0, 0, 0, .65); }
+    .big::after { content: ''; position: absolute; top: 0; bottom: 0; left: -60%; width: 40%; pointer-events: none; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .28), transparent); transform: skewX(-20deg); transition: left .55s var(--ease); }
+    .big:hover:not(:disabled)::after { left: 130%; }
+    .big:focus-visible { outline-offset: -5px; outline-color: #fff; }
+
+    .frame { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; box-shadow: var(--shadow), var(--edge); }
+    .frame::before { content: ''; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; background: linear-gradient(90deg, transparent, var(--amber) 30%, var(--red) 70%, transparent); }
+    .frame::after { content: ''; position: absolute; inset: 7px; pointer-events: none; --c: linear-gradient(var(--line-hi), var(--line-hi));
+      background: var(--c) 0 0 / 14px 1px, var(--c) 0 0 / 1px 14px, var(--c) 100% 0 / 14px 1px, var(--c) 100% 0 / 1px 14px, var(--c) 0 100% / 14px 1px, var(--c) 0 100% / 1px 14px, var(--c) 100% 100% / 14px 1px, var(--c) 100% 100% / 1px 14px;
+      background-repeat: no-repeat; }
+
+    /* ---------- sign-in ---------- */
+    .gate { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; padding: 34px 18px 80px; text-align: center; }
+    .gate > * { animation: rise .8s var(--ease) both; }
+    .gate > :nth-child(2) { animation-delay: .1s; }
+    .gate > :nth-child(3) { animation-delay: .22s; }
+    .crest { width: 128px; height: 128px; filter: drop-shadow(0 0 26px var(--amber-glow)) drop-shadow(0 12px 18px rgba(0, 0, 0, .7)); margin-bottom: 6px; }
+    .logo { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 .26em; font: 400 clamp(52px, 11vw, 104px)/.95 var(--heavy); letter-spacing: .045em; filter: drop-shadow(0 3px 0 #05070a) drop-shadow(0 18px 30px rgba(0, 0, 0, .75)); }
+    .logo span { background: linear-gradient(180deg, #fff 6%, #c9d3da 40%, #6b7780 53%, #dbe4ea 68%, #8d99a1 96%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .logo span + span { background-image: linear-gradient(180deg, #ffa07a 4%, #ee4b2e 40%, #8d150b 54%, #e0432c 70%, #8a170d 96%); }
+    .tagline { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 14px; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .5em; color: var(--amber); text-shadow: 0 1px 8px #000; }
+    .tagline::before, .tagline::after { content: ''; width: clamp(18px, 7vw, 80px); height: 1px; background: linear-gradient(90deg, transparent, var(--amber)); }
+    .tagline::after { transform: scaleX(-1); }
+    #login { width: min(400px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 30px 30px 28px; text-align: left; backdrop-filter: blur(10px); }
+    #login h2 { font-size: 15px; text-align: center; text-transform: uppercase; letter-spacing: .34em; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+    #login label { display: flex; flex-direction: column; gap: 7px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .22em; color: var(--soft); }
+    #login .big { margin-top: 8px; }
+    .warning { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: #ff8366; }
+
+    /* ---------- console ---------- */
+    #panel { max-width: 1320px; margin: 0 auto; padding: 22px 22px 90px; animation: rise .5s var(--ease) both; }
+    .top { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 14px 20px; }
+    .top .crest { width: 54px; height: 54px; margin: 0; filter: drop-shadow(0 0 10px var(--amber-glow)); }
+    .top h1 { font: 400 30px/1 var(--heavy); letter-spacing: .08em; }
+    .top h1 b { font-weight: 400; color: var(--red); }
+    .top p { margin-top: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .38em; text-transform: uppercase; color: var(--amber); }
+    .top-actions { display: flex; gap: 8px; margin-left: auto; position: relative; z-index: 1; }
+    .top-actions button { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; font-size: 11px; }
+
+    .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin: 16px 0; }
+    .card { --tone: var(--amber); position: relative; overflow: hidden; padding: 14px 16px 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; box-shadow: var(--shadow), var(--edge); }
+    .card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--tone); box-shadow: 0 0 12px var(--tone); }
+    .card .glyph { position: absolute; right: -8px; bottom: -10px; width: 74px; height: 74px; stroke-width: 1; color: var(--tone); opacity: .16; }
+    .card span { font-size: 10.5px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: var(--soft); }
+    .card strong { display: block; margin-top: 4px; font: 400 38px/1.1 var(--heavy); letter-spacing: .04em; color: var(--tone); font-variant-numeric: tabular-nums; }
+
+    .roster { padding: 16px 16px 8px; }
+    .tools { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .search { position: relative; flex: 1 1 260px; }
+    .search .glyph { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+    .search input { padding-left: 40px; }
+    .seg { display: flex; flex-wrap: wrap; gap: 3px; background: var(--steel-lo); padding: 3px; border: 1px solid var(--line); border-radius: 4px; }
+    .seg button { padding: 8px 12px; font-size: 11px; background: transparent; border-color: transparent; box-shadow: none; color: var(--soft); }
+    .seg button.on { background: linear-gradient(180deg, #ffd072, #dc9620); color: #17120a; box-shadow: var(--edge), 0 2px 8px var(--amber-glow); }
+    #totals { font-size: 11px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: var(--faint); }
+
+    .wrap { position: relative; z-index: 1; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line-hi); color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: .2em; white-space: nowrap; }
+    td { padding: 11px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    tbody tr:nth-child(even) { background: rgba(255, 255, 255, .022); }
+    tbody tr:hover { background: rgba(242, 179, 61, .07); }
+    tr.blocked { background: linear-gradient(90deg, rgba(224, 67, 44, .16), transparent 60%); }
+    .who { display: flex; align-items: center; gap: 10px; }
+    .avatar { flex: none; width: 34px; height: 34px; display: grid; place-items: center; font: 400 17px var(--heavy); text-transform: uppercase; clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+    .name { font-size: 15px; font-weight: 700; letter-spacing: .05em; overflow-wrap: anywhere; min-width: 70px; }
+    .mail, .when { font-family: var(--text); font-size: 12px; letter-spacing: 0; color: #c5ced4; }
+    .mail { overflow-wrap: anywhere; min-width: 130px; }
+    .when { color: var(--soft); }
+    .num { white-space: nowrap; font-weight: 700; }
+    .win { color: var(--green); } .loss { color: #ff8366; }
+    .badge { --tone: var(--soft); display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--tone); border-radius: 2px; color: var(--tone); background: rgba(0, 0, 0, .35); font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap; }
+    .badge::before { content: ''; width: 5px; height: 5px; transform: rotate(45deg); background: var(--tone); box-shadow: 0 0 7px var(--tone); }
+    .badge.verified { --tone: var(--green); } .badge.blocked { --tone: #ff5438; } .badge.unverified { --tone: var(--cyan); }
+    .badge.admin { --tone: var(--amber); }
+    .acts { display: flex; flex-wrap: wrap; gap: 5px; min-width: 150px; }
+    .acts button { padding: 6px 9px; font-size: 10px; }
+    .acts .warn { color: var(--amber); }
+    .acts .danger { color: #ff8366; border-color: rgba(224, 67, 44, .45); }
+    .acts .danger:hover:not(:disabled) { border-color: var(--red); background: linear-gradient(180deg, #7d1c10, #45100a); color: #fff; }
+    #empty { padding: 40px 10px; text-align: center; color: var(--soft); font-weight: 700; letter-spacing: .26em; text-transform: uppercase; }
+
+    /* ---------- status and confirm ---------- */
+    #msg { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 5; width: max-content; max-width: 92vw; padding: 10px 22px; background: var(--panel); border: 1px solid var(--amber); border-radius: 3px; box-shadow: var(--shadow), 0 0 18px var(--amber-glow); color: var(--amber); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-align: center; }
+    #msg:empty { display: none; }
+    dialog { margin: auto; width: min(430px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: hidden auto; padding: 30px 28px 24px; color: var(--ink); text-align: center; --tone: var(--amber); }
+    dialog[open] { animation: rise .3s var(--ease) both; }
+    dialog::backdrop { background: rgba(3, 5, 7, .8); backdrop-filter: blur(6px) saturate(.45); }
+    dialog.danger { --tone: var(--red); border-color: rgba(224, 67, 44, .55); box-shadow: var(--shadow), 0 0 40px rgba(224, 67, 44, .28); }
+    dialog > .glyph { width: 52px; height: 52px; color: var(--tone); filter: drop-shadow(0 0 12px var(--tone)); }
+    dialog h2 { margin: 10px 0 12px; font-size: 21px; text-transform: uppercase; letter-spacing: .24em; }
+    #ask-text { font: 13px/1.5 var(--text); letter-spacing: 0; color: #c5ced4; }
+    #ask-who { margin: 14px 0 20px; padding: 10px 12px; background: rgba(0, 0, 0, .4); border: 1px solid var(--line); border-left: 3px solid var(--tone); font: 13px var(--text); letter-spacing: 0; overflow-wrap: anywhere; }
+    .choices { position: relative; z-index: 1; display: flex; gap: 10px; }
+    .choices button { flex: 1; padding: 12px; font-size: 12px; }
+    #ask-yes { background: linear-gradient(180deg, #ffd072, #c98716); color: #17120a; }
+    dialog.danger #ask-yes { background: linear-gradient(180deg, #e4533a, #7d140b); color: #fff; }
+
+    @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+    @keyframes drift { to { transform: translate(60px, -110vh); opacity: 0; } }
+
+    @media (max-width: 1000px) {
+      .cards { grid-template-columns: repeat(3, 1fr); }
+      table, tbody, tr, td { display: block; }
+      thead { display: none; }
+      tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 10px; padding-bottom: 8px; }
+      tbody tr { border: 1px solid var(--line); border-radius: 3px; padding: 6px 12px 10px; background: rgba(0, 0, 0, .28); min-width: 0; }
+      td { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; text-align: right; }
+      td::before { content: attr(data-label); font-size: 10px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--faint); text-align: left; }
+      td:first-child { text-align: left; padding: 8px 0; }
+      td:first-child::before, td:last-child::before { display: none; }
+      td:last-child { border: 0; padding-top: 10px; }
+      .mail { min-width: 0; }
+      .acts { width: 100%; }
+      .acts button { flex: 1; padding: 9px; }
+    }
+    @media (max-width: 560px) {
+      #panel { padding: 10px 10px 80px; }
+      .cards { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+      .card:first-child { grid-column: 1 / -1; }
+      .top { padding: 12px 14px; }
+      .top h1 { font-size: 24px; }
+      .top p { letter-spacing: .24em; }
+      .top-actions { width: 100%; }
+      .top-actions button { flex: 1; justify-content: center; }
+      .roster { padding: 12px 10px 4px; }
+      .tagline { letter-spacing: .28em; font-size: 11px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
+      .ember { display: none; }
+    }
   </style>
 </head>
 <body>
-  <h1>Player admin</h1>
-  <p id="msg">Loading…</p>
-  <form id="login" hidden>
-    <input id="email" type="email" placeholder="Email" autocomplete="email" required>
-    <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
-    <button>Sign in</button>
-  </form>
+  <canvas id="sky" aria-hidden="true"></canvas>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="g-steel" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#e8eef2"/><stop offset=".45" stop-color="#8d99a1"/><stop offset=".55" stop-color="#4a545c"/><stop offset="1" stop-color="#aab5bd"/>
+      </linearGradient>
+      <linearGradient id="g-gold" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffe3a1"/><stop offset=".55" stop-color="#f2b33d"/><stop offset="1" stop-color="#8a5a0c"/>
+      </linearGradient>
+      <linearGradient id="g-dark" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#2c353d"/><stop offset="1" stop-color="#0a0d10"/>
+      </linearGradient>
+    </defs>
+    <!-- crest: winged shield, star and judgement hammer -->
+    <symbol id="crest" viewBox="0 0 120 120">
+      <path fill="url(#g-gold)" d="M26 34 2 26l8 14-6 2 10 11-6 3 20 12zM94 34l24-8-8 14 6 2-10 11 6 3-20 12z"/>
+      <path fill="url(#g-steel)" d="M60 6 98 20v38c0 27-17 45-38 56C39 103 22 85 22 58V20z"/>
+      <path fill="url(#g-dark)" d="M60 14 91 25v33c0 22-13 37-31 47-18-10-31-25-31-47V25z"/>
+      <path fill="url(#g-gold)" d="m60 22 4.4 9 9.900 1.400-7.200 7 1.700 9.900L60 44.600l-8.800 4.700 1.700-9.900-7.200-7 9.900-1.400z"/>
+      <path fill="url(#g-steel)" d="M40 55h40v17H40zM35 58h5v11h-5zM80 58h5v11h-5z"/>
+      <path fill="url(#g-gold)" d="M55 55h10v17H55zM56 72h8v20l-4 6-4-6z"/>
+    </symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 3-6 6.500-6s6.500 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.600M18 14.500c2 .8 3.500 2.600 3.500 5.500"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M12 3 20 6v6c0 4.500-3.500 7.500-8 9-4.500-1.500-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M5 12l7-6 7 6M5 18l7-6 7 6"/></symbol>
+    <symbol id="i-block" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M6 6l12 12"/></symbol>
+    <symbol id="i-games" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.500" cy="10.500" r="6.500"/><path d="m15.500 15.500 5 5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 8a8 8 0 1 0 1 6M20 3v5h-5"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3 22 20H2zM12 10v4.500M12 17.500v.1"/></symbol>
+  </svg>
+
+  <p id="msg" role="status">Loading…</p>
+
+  <main class="gate" id="gate" hidden>
+    <svg class="crest" aria-hidden="true"><use href="#crest"/></svg>
+    <header>
+      <h1 class="logo"><span>IRON</span><span>VERDICT</span></h1>
+      <p class="tagline">High Command</p>
+    </header>
+    <form id="login" class="frame" hidden>
+      <h2>Officer clearance</h2>
+      <label>Email<input id="email" type="email" autocomplete="email" required></label>
+      <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+      <button class="big">Sign in</button>
+      <p class="warning"><svg class="glyph"><use href="#i-warn"/></svg>Restricted — authorised command only</p>
+    </form>
+  </main>
+
   <div id="panel" hidden>
-    <div class="bar">
-      <input id="search" type="search" placeholder="Search name or email">
-      <button id="refresh" type="button">Refresh</button>
-      <button id="logout" type="button">Sign out</button>
-      <span id="totals"></span>
-    </div>
-    <div class="wrap"><table>
-      <thead><tr><th>Commander</th><th>Email</th><th>Joined</th><th>Last sign-in</th><th>Status</th><th>Rating</th><th>W / L</th><th>Games</th><th>Actions</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table></div>
+    <header class="top frame">
+      <svg class="crest" aria-hidden="true"><use href="#crest"/></svg>
+      <div>
+        <h1>IRON <b>VERDICT</b></h1>
+        <p>Command console</p>
+      </div>
+      <div class="top-actions">
+        <button id="refresh" type="button"><svg class="glyph"><use href="#i-refresh"/></svg>Refresh</button>
+        <button id="logout" type="button"><svg class="glyph"><use href="#i-out"/></svg>Sign out</button>
+      </div>
+    </header>
+
+    <section class="cards" aria-label="Totals">
+      <div class="card"><span>Commanders</span><strong id="s-total">0</strong><svg class="glyph"><use href="#i-users"/></svg></div>
+      <div class="card" style="--tone: var(--green)"><span>Verified</span><strong id="s-verified">0</strong><svg class="glyph"><use href="#i-check"/></svg></div>
+      <div class="card" style="--tone: var(--cyan)"><span>New this week</span><strong id="s-new">0</strong><svg class="glyph"><use href="#i-new"/></svg></div>
+      <div class="card" style="--tone: #ff5438"><span>Blocked</span><strong id="s-blocked">0</strong><svg class="glyph"><use href="#i-block"/></svg></div>
+      <div class="card" style="--tone: var(--ink)"><span>Active this week</span><strong id="s-active">0</strong><svg class="glyph"><use href="#i-games"/></svg></div>
+    </section>
+
+    <section class="roster frame">
+      <div class="tools">
+        <div class="search">
+          <svg class="glyph"><use href="#i-search"/></svg>
+          <input id="search" type="search" placeholder="Search name or email" aria-label="Search name or email">
+        </div>
+        <div class="seg" id="filter" role="group" aria-label="Filter by status">
+          <button type="button" class="on" data-f="" aria-pressed="true">All</button>
+          <button type="button" data-f="verified" aria-pressed="false">Verified</button>
+          <button type="button" data-f="unverified" aria-pressed="false">Unverified</button>
+          <button type="button" data-f="blocked" aria-pressed="false">Blocked</button>
+        </div>
+        <span id="totals"></span>
+      </div>
+      <div class="wrap"><table>
+        <thead><tr><th>Commander</th><th>Email</th><th>Joined</th><th>Last sign-in</th><th>Status</th><th>Rating</th><th>W / L</th><th>Games</th><th>Actions</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+      <p id="empty" hidden>No commanders found</p>
+    </section>
   </div>
+
+  <dialog id="ask" class="frame" aria-labelledby="ask-title" aria-describedby="ask-text ask-who">
+    <svg class="glyph"><use href="#i-warn"/></svg>
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <p id="ask-who"></p>
+    <div class="choices">
+      <button id="ask-no" type="button">Cancel</button>
+      <button id="ask-yes" type="button">Confirm</button>
+    </div>
+  </dialog>
+
+  <script>
+    /* Battlefield backdrop, drawn in code. Purely decorative: no data, no network. */
+    (function () {
+      const c = document.getElementById('sky');
+      const g = c.getContext('2d');
+      function paint() {
+        const w = c.width = innerWidth, h = c.height = innerHeight;
+        let seed = 7;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const fill = (color, pts) => {
+          g.fillStyle = color; g.beginPath();
+          pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+          g.closePath(); g.fill();
+        };
+        const sky = g.createLinearGradient(0, 0, 0, h);
+        sky.addColorStop(0, '#05080d'); sky.addColorStop(.45, '#141a24'); sky.addColorStop(.68, '#5a2416'); sky.addColorStop(.76, '#c0631f'); sky.addColorStop(.8, '#1a0e0a'); sky.addColorStop(1, '#050607');
+        g.fillStyle = sky; g.fillRect(0, 0, w, h);
+        for (let i = 0; i < w / 9; i++) { g.fillStyle = 'rgba(220,232,255,' + (.15 + rnd() * .5) + ')'; g.fillRect(rnd() * w, rnd() * h * .45, 1.4, 1.4); }
+        const sun = g.createRadialGradient(w * .5, h * .76, 0, w * .5, h * .76, Math.max(w, h) * .4);
+        sun.addColorStop(0, 'rgba(255,190,90,.55)'); sun.addColorStop(1, 'rgba(255,120,40,0)');
+        g.fillStyle = sun; g.fillRect(0, 0, w, h);
+        // searchlights
+        [[.14, -.16], [.3, .1], [.72, -.08], [.88, .18]].forEach(([x, lean]) => {
+          const bx = w * x, beam = g.createLinearGradient(0, h * .76, 0, 0);
+          beam.addColorStop(0, 'rgba(190,220,255,.2)'); beam.addColorStop(1, 'rgba(190,220,255,0)');
+          fill(beam, [[bx - 3, h * .76], [bx + w * lean - 46, 0], [bx + w * lean + 46, 0], [bx + 3, h * .76]]);
+        });
+        // ridges
+        [['#2a1712', .72, .09], ['#160f0e', .77, .06]].forEach(([color, base, amp]) => {
+          const pts = [[0, h]];
+          for (let x = 0; x <= w + 60; x += 60) pts.push([x, h * (base - rnd() * amp)]);
+          pts.push([w + 60, h]);
+          fill(color, pts);
+        });
+        // ruined skyline with lit windows
+        for (let x = -10; x < w; x += 22 + rnd() * 34) {
+          const bw = 16 + rnd() * 30, top = h * (.8 - rnd() * (Math.abs(x / w - .5) > .22 ? .15 : .04));
+          fill('#0b0a0c', [[x, h], [x, top], [x + bw * .4, top - rnd() * 12], [x + bw * .6, top + 6], [x + bw, top - 3], [x + bw, h]]);
+          for (let i = 0; i < 4; i++) if (rnd() > .55) { g.fillStyle = 'rgba(255,170,70,.55)'; g.fillRect(x + 3 + rnd() * (bw - 8), top + 12 + rnd() * 50, 2, 3); }
+        }
+        fill('#06070a', [[0, h * .84], [w * .25, h * .815], [w * .55, h * .85], [w * .8, h * .82], [w, h * .835], [w, h], [0, h]]);
+        // battle tanks
+        const tank = (x, y, s, dir) => {
+          g.save(); g.translate(x, y); g.scale(s * dir, s);
+          g.fillStyle = '#030405';
+          g.beginPath(); g.roundRect(-62, -18, 124, 24, 12); g.fill();
+          fill('#030405', [[-56, -18], [-44, -32], [40, -32], [58, -18]]);
+          fill('#030405', [[-26, -32], [-18, -48], [18, -48], [28, -32]]);
+          fill('#030405', [[18, -45], [92, -52], [93, -47], [20, -38]]);
+          g.fillRect(-12, -66, 1.5, 20);
+          g.strokeStyle = 'rgba(255,150,70,.55)'; g.lineWidth = 1.5;
+          g.beginPath(); g.moveTo(-44, -32); g.lineTo(-26, -32); g.lineTo(-18, -48); g.lineTo(18, -48); g.lineTo(20, -45); g.lineTo(92, -52); g.stroke();
+          g.fillStyle = 'rgba(160,182,198,.16)';
+          for (let i = -46; i <= 46; i += 23) { g.beginPath(); g.arc(i, -6, 8, 0, 7); g.fill(); }
+          g.restore();
+        };
+        const s = Math.max(.6, Math.min(1.5, w / 1100));
+        tank(w * .13, h * .9, s * 1.25, 1);
+        tank(w * .87, h * .91, s * 1.35, -1);
+        tank(w * .27, h * .855, s * .6, 1);
+        tank(w * .73, h * .85, s * .55, -1);
+        // gunships
+        const heli = (x, y, s) => {
+          g.save(); g.translate(x, y); g.scale(s, s); g.fillStyle = '#05070a';
+          g.beginPath(); g.ellipse(0, 0, 22, 9, 0, 0, 7); g.fill();
+          fill('#05070a', [[14, -3], [52, -6], [52, -2], [16, 4]]);
+          g.fillRect(48, -14, 3, 14); g.fillRect(-36, -13, 72, 1.6); g.fillRect(-1, -13, 3, 6); g.fillRect(-16, 12, 30, 2);
+          g.restore();
+        };
+        heli(w * .82, h * .2, s); heli(w * .9, h * .26, s * .7); heli(w * .12, h * .3, s * .55);
+      }
+      paint();
+      addEventListener('resize', paint);
+      for (let i = 0; i < 22; i++) {
+        const e = document.createElement('i');
+        e.className = 'ember';
+        e.style.left = Math.random() * 100 + 'vw';
+        e.style.animationDuration = 7 + Math.random() * 9 + 's';
+        e.style.animationDelay = -Math.random() * 14 + 's';
+        document.body.appendChild(e);
+      }
+    })();
+  </script>
   <script src="../js/config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
   <script>
@@ -50,65 +374,129 @@
       const say = (t) => { $('msg').textContent = t; };
       const db = window.supabase.createClient(MC.CONFIG.supabaseUrl, MC.CONFIG.supabaseKey);
       let players = [];
+      let filter = '';
+      let busy = false; // one confirm / action at a time
+
+      const view = (signedIn) => {
+        $('panel').hidden = !signedIn;
+        $('gate').hidden = signedIn;
+        document.body.classList.toggle('in', signedIn);
+      };
 
       const date = (s) => (s ? new Date(s).toLocaleString() : 'never');
-      function cell(row, text) {
-        const td = document.createElement('td');
-        td.textContent = text;
+      // Player data only ever goes in through textContent.
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+      function cell(row, label, className, text) {
+        const td = el('td');
+        td.dataset.label = label;
+        td.appendChild(el('span', className, text));
         row.appendChild(td);
         return td;
       }
 
+      // Resolves true only when the Confirm button itself is pressed; Cancel, Escape and backdrop give false.
+      function ask(title, warning, who, danger) {
+        const box = $('ask');
+        return new Promise((resolve) => {
+          let yes = false;
+          $('ask-title').textContent = title;
+          $('ask-text').textContent = warning;
+          $('ask-who').textContent = who;
+          $('ask-yes').textContent = title;
+          box.classList.toggle('danger', danger);
+          $('ask-yes').onclick = (ev) => { if (ev.detail > 1) return; yes = true; box.close(); };
+          $('ask-no').onclick = () => box.close();
+          box.onclick = (ev) => { if (ev.target === box) { const r = box.getBoundingClientRect(); if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) box.close(); } };
+          box.addEventListener('close', () => resolve(yes), { once: true });
+          box.showModal();
+          $('ask-no').focus();
+        });
+      }
+
+      const status = (p) => (p.blocked ? 'blocked' : p.verified ? 'verified' : 'unverified');
+
       function draw() {
         const q = $('search').value.trim().toLowerCase();
         const week = Date.now() - 7 * 864e5;
-        $('totals').textContent = players.length + ' players · ' + players.filter((p) => p.verified).length + ' verified · ' +
-          players.filter((p) => Date.parse(p.created_at) > week).length + ' new this week';
+        $('s-total').textContent = players.length;
+        $('s-verified').textContent = players.filter((p) => p.verified).length;
+        $('s-new').textContent = players.filter((p) => Date.parse(p.created_at) > week).length;
+        $('s-blocked').textContent = players.filter((p) => p.blocked).length;
+        $('s-active').textContent = players.filter((p) => Date.parse(p.last_sign_in) > week).length;
         $('rows').textContent = '';
+        let shown = 0;
         for (const p of players) {
           if (q && !((p.username || '') + ' ' + p.email).toLowerCase().includes(q)) continue;
-          const row = document.createElement('tr');
-          cell(row, (p.username || '—') + (p.is_admin ? ' (admin)' : ''));
-          cell(row, p.email);
-          cell(row, date(p.created_at));
-          cell(row, date(p.last_sign_in));
-          cell(row, p.blocked ? 'Blocked' : p.verified ? 'Verified' : 'Unverified');
-          cell(row, p.rating == null ? '—' : p.rating);
-          cell(row, (p.wins || 0) + ' / ' + (p.losses || 0));
-          cell(row, p.games);
-          const actions = cell(row, '');
-          const add = (label, action, warning) => {
-            const b = document.createElement('button');
+          if (filter && status(p) !== filter) continue;
+          shown++;
+          const row = el('tr', p.blocked ? 'blocked' : '');
+
+          const name = p.username || '—';
+          const who = cell(row, 'Commander', 'who').firstChild;
+          const avatar = el('span', 'avatar', Array.from(p.username || p.email || '?')[0]);
+          const hue = Array.from(String(p.id)).reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 0);
+          avatar.style.background = 'linear-gradient(160deg, hsl(' + hue + ' 42% 40%), hsl(' + hue + ' 45% 14%))';
+          avatar.setAttribute('aria-hidden', 'true');
+          who.appendChild(avatar);
+          who.appendChild(el('span', 'name', name));
+          if (p.is_admin) who.appendChild(el('span', 'badge admin', 'admin'));
+
+          cell(row, 'Email', 'mail', p.email);
+          cell(row, 'Joined', 'when', date(p.created_at));
+          cell(row, 'Last sign-in', 'when', date(p.last_sign_in));
+          cell(row, 'Status', 'badge ' + status(p), status(p));
+          cell(row, 'Rating', 'num', p.rating == null ? '—' : p.rating);
+          const record = cell(row, 'W / L', 'num').firstChild;
+          record.append(el('span', 'win', p.wins || 0), ' / ', el('span', 'loss', p.losses || 0));
+          cell(row, 'Games', 'num', p.games);
+
+          const actions = cell(row, 'Actions', 'acts').firstChild;
+          const add = (label, action, warning, tone) => {
+            const b = el('button', tone, label);
             b.type = 'button';
-            b.textContent = label;
             b.onclick = async () => {
-              if (!confirm(warning + '\n\n' + (p.username || '') + ' · ' + p.email)) return;
-              const { error } = await db.rpc('admin_action', { p_user: p.id, p_action: action });
-              if (error) say(error.message); else load();
+              if (busy) return;
+              busy = true;
+              try {
+                if (!await ask(label, warning, (p.username || '') + ' · ' + p.email, tone === 'danger')) return;
+                b.disabled = true;
+                const { error } = await db.rpc('admin_action', { p_user: p.id, p_action: action });
+                if (error) { say(error.message); b.disabled = false; } else await load();
+              } finally {
+                busy = false;
+              }
             };
             actions.appendChild(b);
           };
-          add('Reset rank', 'reset', 'Reset rating, wins and losses?');
+          add('Reset rank', 'reset', 'Reset rating, wins and losses?', 'warn');
           if (!p.is_admin) {
-            if (p.blocked) add('Unblock', 'unblock', 'Let this player sign in again?');
-            else add('Block', 'block', 'Block this player from signing in?');
-            add('Delete', 'delete', 'Permanently delete this account and its game records? This cannot be undone.');
+            if (p.blocked) add('Unblock', 'unblock', 'Let this player sign in again?', '');
+            else add('Block', 'block', 'Block this player from signing in?', 'danger');
+            add('Delete', 'delete', 'Permanently delete this account and its game records? This cannot be undone.', 'danger');
           }
           $('rows').appendChild(row);
         }
+        $('totals').textContent = shown + ' of ' + players.length + ' shown';
+        $('empty').hidden = shown > 0;
       }
 
       async function load() {
         const { data: s } = await db.auth.getSession();
-        if (!s.session) { $('login').hidden = false; $('panel').hidden = true; say('Sign in with your admin account.'); return; }
+        if (!s.session) { view(false); $('login').hidden = false; say('Sign in with your admin account.'); return; }
         $('login').hidden = true;
         const { data, error } = await db.rpc('admin_players');
-        $('panel').hidden = !!error;
         if (error) {
+          view(false);
           say(error.message);
           $('login').hidden = false;
           return;
         }
+        view(true);
         players = data;
         say('');
         draw();
@@ -118,11 +506,21 @@
         ev.preventDefault();
         say('Signing in…');
         const { error } = await db.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
-        if (error) say(error.message); else load();
+        if (error) say(error.message); else { $('password').value = ''; load(); }
       };
-      $('logout').onclick = async () => { await db.auth.signOut(); players = []; $('rows').textContent = ''; load(); };
+      $('logout').onclick = async () => { await db.auth.signOut(); players = []; draw(); load(); };
       $('refresh').onclick = load;
       $('search').oninput = draw;
+      for (const b of $('filter').children) {
+        b.onclick = () => {
+          filter = b.dataset.f;
+          for (const other of $('filter').children) {
+            other.classList.toggle('on', other === b);
+            other.setAttribute('aria-pressed', String(other === b));
+          }
+          draw();
+        };
+      }
       load();
     })();
   </script>

@@ -1758,22 +1758,24 @@ var MC = globalThis.MC || (globalThis.MC = {});
   let iconGl = null, iconScene, iconCam, iconMat, iconDead = false;
   const iconCache = new Map(), iconBatches = new Map();
   onTextures(() => iconCache.clear());
+  function initIconGl(px) {
+    if (iconGl) return;
+    const cv = mkCanvas(px, px);
+    iconGl = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+    iconGl.toneMapping = THREE.ACESFilmicToneMapping; iconGl.toneMappingExposure = 1.65;
+    iconScene = new THREE.Scene(); iconScene.environment = makeEnv(iconGl);
+    const sun = new THREE.DirectionalLight(0xffe4c0, 3.2); sun.position.set(1, 2, 2.2); iconScene.add(sun);
+    const rim = new THREE.DirectionalLight(0x78b4ff, 2.2); rim.position.set(-2, 1.2, -1.5); iconScene.add(rim);
+    iconScene.add(new THREE.HemisphereLight(0xbcd4ff, 0x503c2c, 0.9));
+    iconCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+    iconMat = batchMaterial(worldUniforms());
+    cv.addEventListener('webglcontextlost', () => { iconDead = true; });
+  }
   function renderIcon(type, px, color) {
     const key = type + '|' + px + '|' + color;
     let out = iconCache.get(key);
     if (out) return out;
-    if (!iconGl) {
-      const cv = mkCanvas(px, px);
-      iconGl = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
-      iconGl.toneMapping = THREE.ACESFilmicToneMapping; iconGl.toneMappingExposure = 1.65;
-      iconScene = new THREE.Scene(); iconScene.environment = makeEnv(iconGl);
-      const sun = new THREE.DirectionalLight(0xffe4c0, 3.2); sun.position.set(1, 2, 2.2); iconScene.add(sun);
-      const rim = new THREE.DirectionalLight(0x78b4ff, 2.2); rim.position.set(-2, 1.2, -1.5); iconScene.add(rim);
-      iconScene.add(new THREE.HemisphereLight(0xbcd4ff, 0x503c2c, 0.9));
-      iconCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
-      iconMat = batchMaterial(worldUniforms());
-      cv.addEventListener('webglcontextlost', () => { iconDead = true; });
-    }
+    initIconGl(px);
     iconGl.setSize(px, px, false);
     const d = MC.DEFS[type], team = new THREE.Color(color);
     const list = [];
@@ -1807,7 +1809,71 @@ var MC = globalThis.MC || (globalThis.MC = {});
     iconCache.set(key, out);
     return out;
   }
+  // ---------------------------------------------------------------- menu artwork: posed dioramas
+  // spec: { items: [{ id, x, y, z, yaw, s, color, char }], fit: { frac, footAt, xAt }, fog, key, rim, ground }
+  // Returns a transparent canvas plus project(x, y, z) -> [px, py] so the caller can paint around it.
+  let sceneMat = null, fadeTex = null;
+  function renderScene(spec, w, h) {
+    initIconGl(64);
+    if (!sceneMat) {
+      sceneMat = batchMaterial(worldUniforms());
+      const c = mkCanvas(256, 256), g = c.getContext('2d'), grad = g.createRadialGradient(128, 128, 10, 128, 128, 128);
+      grad.addColorStop(0, '#fff'); grad.addColorStop(0.45, '#fff'); grad.addColorStop(1, '#000');
+      g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
+      fadeTex = new THREE.CanvasTexture(c);
+    }
+    const scene = new THREE.Scene();
+    scene.environment = iconScene.environment;
+    scene.fog = new THREE.Fog(spec.fog || '#203040', 1, 2);
+    const key = new THREE.DirectionalLight(spec.key || '#ffe4c0', 3.4); key.position.set(3, 5, 5);
+    key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0006; key.shadow.normalBias = 0.02;
+    Object.assign(key.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 0.5, far: 30 });
+    const rim = new THREE.DirectionalLight(spec.rim || '#78b4ff', 5); rim.position.set(-4, 2.5, -4);
+    const rim2 = new THREE.DirectionalLight(spec.rim || '#78b4ff', 2.4); rim2.position.set(5, 1.5, -3);
+    const fill = new THREE.DirectionalLight(0xdfe8ff, 0.9); fill.position.set(-2, 1.5, 6);
+    scene.add(key, rim, rim2, fill, new THREE.HemisphereLight(0xbcd4ff, 0x503c2c, 0.65));
+    const list = [], boxes = [];
+    for (const it of spec.items) {
+      const team = new THREE.Color(it.color || '#3fa9f5'), box = new THREE.Box3();
+      const at = new THREE.Matrix4().compose(new THREE.Vector3(it.x || 0, it.y || 0, it.z || 0),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(it.tilt || 0, it.yaw || 0, it.roll || 0, 'YXZ')), new THREE.Vector3(1, 1, 1).multiplyScalar(it.s || 1));
+      for (const p of model(it.id).parts) {
+        const b = new Batch(scene, p.geo, sceneMat, true);
+        const mm = new THREE.Matrix4().makeTranslation(p.pivot[0], p.pivot[1], p.pivot[2]).premultiply(at);
+        b.add(mm, team, it.char || 0, 0, 1, 0); b.flush(); list.push(b);
+        if (!p.geo.boundingBox) p.geo.computeBoundingBox();
+        box.union(p.geo.boundingBox.clone().applyMatrix4(mm));
+      }
+      boxes.push(box);
+    }
+    const fit = spec.fit, hero = boxes[0], fov = fit.fov || 30, tan = Math.tan(fov * Math.PI / 360);
+    const viewH = (hero.max.y - hero.min.y) / fit.frac, viewW = viewH * w / h, dist = viewH / 2 / tan;
+    const centre = hero.getCenter(new THREE.Vector3());
+    const look = new THREE.Vector3(centre.x + (0.5 - fit.xAt) * viewW, hero.min.y + (fit.footAt - 0.5) * viewH, centre.z);
+    const cam = new THREE.PerspectiveCamera(fov, w / h, 0.1, 200);
+    cam.position.set(look.x, look.y + dist * (fit.lift == null ? 0.16 : fit.lift), look.z + dist);
+    cam.lookAt(look); cam.updateMatrixWorld();
+    scene.fog.near = dist + 1.5; scene.fog.far = dist + 16;
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(30, 48), new THREE.MeshStandardMaterial({ color: spec.ground || '#3a3a3a', map: tex('rock_c', '#777777'), alphaMap: fadeTex, transparent: true, roughness: 0.92, metalness: 0.05 }));
+    ground.material.map.repeat.set(14, 14);
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.005; ground.receiveShadow = true; ground.renderOrder = -1;
+    scene.add(ground);
+    iconGl.shadowMap.enabled = true; iconGl.shadowMap.type = THREE.PCFSoftShadowMap;
+    iconGl.setSize(w, h, false);
+    iconGl.toneMappingExposure = 1.45;
+    iconGl.render(scene, cam);
+    iconGl.toneMappingExposure = 1.65;
+    iconGl.shadowMap.enabled = false;
+    const out = mkCanvas(w, h);
+    out.getContext('2d').drawImage(iconGl.domElement, 0, 0);
+    for (const b of list) { b.mesh.geometry.dispose(); b.mesh.dispose(); }
+    ground.geometry.dispose(); ground.material.dispose(); key.shadow.dispose();
+    const v = new THREE.Vector3();
+    return { canvas: out, project: (x, y, z) => { v.set(x, y, z).project(cam); return [(v.x + 1) / 2 * w, (1 - v.y) / 2 * h]; } };
+  }
   const art3d = {
+    scene: (spec, w, h) => (iconDead ? null : renderScene(spec, w, h)),
+    ready: (fn) => onTextures(fn),
     icon(type, ctx, size, color) {
       const d = MC.DEFS && MC.DEFS[type];
       if (!d || iconDead) return ART2D.icon(type, ctx, size, color);
@@ -3220,8 +3286,16 @@ var MC = globalThis.MC || (globalThis.MC = {});
     }
 
     // ------------------------------------------------ quality auto-scaling
+    // The title screen battle runs at a fixed, lower quality; matches go back to automatic scaling.
+    let menuQ = null;
+    r.menuMode = (q) => {
+      menuQ = q;
+      quality = q == null ? 2 : q; perfT = perfN = goodT = 0;
+      if (q == null) { camera.x = camera.y = 0; camera.zoom = 1; shakeAmt = 0; }
+      applyQuality();
+    };
     function autoScale(rdt) {
-      if (rdt <= 0 || rdt > 0.2 || document.hidden) return;
+      if (menuQ != null || rdt <= 0 || rdt > 0.2 || document.hidden) return;
       perfT += rdt; perfN++;
       if (perfT < 2) return;
       const avg = perfT / perfN;
