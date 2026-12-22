@@ -1,3 +1,4 @@
 dist/
 .netlify/
 node_modules/
+supabase/.temp/

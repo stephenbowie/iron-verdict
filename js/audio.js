@@ -198,6 +198,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
   // ---------- sound effects: [minimum gap ms, duration s, builder(out, pitchJitter)] ----------
   const SFX = {
+    hint: [900, 0.5, (o) => { tone(o, { f: 660, dur: 0.22, vol: 0.07, attack: 0.01 }); tone(o, { f: 990, dur: 0.34, vol: 0.06, delay: 0.1, attack: 0.01 }); }],
+    step: [600, 0.7, (o) => [523, 659, 784].forEach((f, i) => tone(o, { f, dur: 0.3, vol: 0.07, delay: i * 0.08, attack: 0.01 })) ],
     hover: [45, 0.06, (o) => tone(o, { f: 1900, f2: 2500, dur: 0.035, vol: 0.035 })],
     click: [30, 0.08, (o) => { noise(o, { f: 4200, ft: 'bandpass', q: 3, dur: 0.035, vol: 0.3 }); tone(o, { f: 240, f2: 120, dur: 0.05, vol: 0.18, type: 'square', lp: 1200 }); }],
     select: [60, 0.18, (o, j) => { noise(o, { f: 2800, ft: 'bandpass', q: 1, dur: 0.05, vol: 0.14 }); tone(o, { f: 440 * j, dur: 0.07, vol: 0.14, delay: 0.04, type: 'square', lp: 1600 }); }],

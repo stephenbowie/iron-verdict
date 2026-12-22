@@ -69,7 +69,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     ctx.fillStyle = color || '#8ab';
     ctx.beginPath(); ctx.arc(size / 2, size / 2, size * 0.32, 0, 7); ctx.fill();
   }
-  const settings = { music: 0.5, sfx: 0.8, speed: 1, edge: true, muted: false };
+  const settings = { music: 0.5, sfx: 0.8, speed: 1, edge: true, muted: false, hints: true };
   try { Object.assign(settings, JSON.parse(localStorage.getItem('mochi.settings') || '{}')); } catch (e) { /* private mode */ }
   function saveSettings() { try { localStorage.setItem('mochi.settings', JSON.stringify(settings)); } catch (e) { /* ignore */ } }
   function applyAudio() {
@@ -345,6 +345,35 @@ var MC = globalThis.MC || (globalThis.MC = {});
     for (const n of Object.values(MC.NATIONS)) { const e = Art().emblem(n.id); nations.appendChild(e); }
     el('p', 'title-caption', screen, screen.classList.contains('live') ? 'Live engagement · Skarn Highlands against Varkos' : 'Eight nations. One wrath.');
     intro(screen);
+    welcome();
+
+    // first launch only: a short card offering the fast start, the basics, or neither
+    function welcome() {
+      let seen = true;
+      try { seen = !!localStorage.getItem('mc-welcomed'); } catch (e) { /* storage blocked: stay quiet */ }
+      if (seen) return;
+      setTimeout(() => {
+        if (!screen.isConnected || screen.querySelector('.setup, .wb-welcome')) return;
+        const veil = el('div', 'wb-welcome', screen);
+        const card = el('div', 'wb-card-wrap', veil);
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-label', 'Welcome');
+        el('small', null, card, 'Welcome, commander');
+        el('h2', null, card, 'New to the front?');
+        el('p', null, card, 'Harvest ore, build an army, destroy the enemy base. The basics take one minute to read.');
+        const done = (fn) => () => {
+          try { localStorage.setItem('mc-welcomed', '1'); } catch (e) { /* ignore */ }
+          veil.remove(); document.removeEventListener('keydown', onKey, true);
+          if (fn) fn();
+        };
+        const onKey = (ev) => { if (ev.key === 'Escape') done()(); };
+        document.addEventListener('keydown', onKey, true);
+        const row = el('div', 'wb-choices', card);
+        btn('big-btn', row, 'Quick skirmish', done(() => { wake(); wipe(); buildSetup(); }));
+        btn('soft-btn wb-learn', row, 'Learn the basics', done(() => { wake(); showHelp(screen, null, 'basics'); }));
+        btn('wb-skip', row, 'Skip', done());
+      }, 2500);
+    }
 
     function wake() { audio('init'); applyAudio(); audio('music', true); }
 
@@ -492,19 +521,89 @@ var MC = globalThis.MC || (globalThis.MC = {});
     ['Camera & groups', [['Ctrl + 1–9', 'Save group'], ['1–9 (twice)', 'Select group (and jump)'], ['T (twice)', 'Same type on screen (whole map)'], ['H', 'Jump to base'], ['Space', 'Jump to last alert'], ['Tab', 'Next build category'], ['Esc / P', 'Cancel / pause'], ['F1 or ?', 'This help']]],
     ['Building', [['Left click icon', 'Build; click again when READY to place'], ['Shift + click icon', 'Queue five'], ['Right click icon', 'Pause, right click again to cancel'], ['Double click factory', 'Make it the primary']]],
   ];
-  function showHelp(parent, onClose) {
+  // 'Basics' tab: the five steps of a match, how to win, what beats what, and a few habits worth having.
+  const WB_STEPS = [
+    ['Power', 'M13 2L4 14h7l-1 8 9-12h-7z', 'Build a Power Plant first. Without power your radar and defences go dark.'],
+    ['Ore', 'M12 3l7 6-7 12L5 9zM5 9h14M9 9l3 12M15 9l-3 12', 'Build a Refinery. Harvesters mine ore and haul it home. Ore is your money.'],
+    ['Troops', ICONS.infantry, 'A Barracks trains infantry. Cheap, quick, and good at holding ground.'],
+    ['Armour', ICONS.vehicle, 'A War Factory builds tanks and harvesters. Add a second harvester early.'],
+    ['Attack', ICONS.target, 'Group your army, then right-click the enemy. Send them together, not one by one.'],
+  ];
+  const WB_COUNTERS = [
+    ['Infantry', 'Machine guns and flame shred troops. Tanks barely scratch them with a cannon.', 'Best against: nothing armoured'],
+    ['Armour', 'Cannons and rockets break tanks and buildings. Infantry in numbers still hurt them.', 'Best against: vehicles, buildings'],
+    ['Air', 'Fast and deadly against ground forces. Anti-air guns and missiles swat them down.', 'Best against: slow armour'],
+  ];
+  const WB_TIPS = [
+    ['Space', 'jumps to the last alert, so you can see where you are being hit.'],
+    ['H', 'returns to your base.'],
+    ['Shift + click', 'a build icon to queue five.'],
+    ['A + click', 'sends units attack-moving, so they fight on the way.'],
+    ['Ctrl + 1–9', 'saves a group; press the number to bring it back.'],
+  ];
+  function wbIcon(d, parent) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'glyph'); s.setAttribute('aria-hidden', 'true');
+    p.setAttribute('d', d); s.appendChild(p); parent.appendChild(s);
+    return s;
+  }
+  function wbBasics(parent) {
+    const pane = el('div', 'wb-basics', parent);
+    const flow = el('ol', 'wb-flow', pane);
+    WB_STEPS.forEach(([name, d, text], i) => {
+      const li = el('li', 'wb-step', flow);
+      li.style.setProperty('--i', i);
+      const ic = el('span', 'wb-ico', li);
+      wbIcon(d, ic);
+      el('i', 'wb-num', ic, String(i + 1));
+      el('b', null, li, name);
+      el('p', null, li, text);
+    });
+    const row = el('div', 'wb-row', pane);
+    const win = el('section', 'wb-card wb-win', row);
+    el('h3', null, win, 'Winning');
+    el('p', null, win, 'Destroy every enemy building and unit. Lose all of yours and the battle is over.');
+    const ctr = el('section', 'wb-card', row);
+    el('h3', null, ctr, 'Counters');
+    for (const [n, t, best] of WB_COUNTERS) {
+      const r = el('div', 'wb-counter', ctr);
+      el('b', null, r, n);
+      el('span', null, r, t);
+      r.title = best;
+    }
+    const tips = el('section', 'wb-card', row);
+    el('h3', null, tips, 'Tips');
+    const ul = el('ul', 'wb-tips', tips);
+    for (const [k, v] of WB_TIPS) { const li = el('li', null, ul); el('kbd', null, li, k); li.appendChild(document.createTextNode(' ' + v)); }
+    return pane;
+  }
+  function showHelp(parent, onClose, startTab) {
     const shade = el('div', 'shade help-shade', parent);
     const box = el('div', 'dialog help', shade);
     const banner = el('div', 'help-banner', box);
     Art().mount(banner, 'norvale', { xAt: 0.82, frac: 0.78, footAt: 0.94 });
     el('h2', null, banner, 'Field manual');
     el('p', 'help-intro', banner, 'Harvest ore, hold the power grid, build your war machine and annihilate every enemy base.');
+    const tabs = el('div', 'wb-tabs', box);
+    tabs.setAttribute('role', 'tablist');
     const grid = el('div', 'help-grid', box);
     for (const [head, rows] of HELP) {
       const sec = el('section', null, grid);
       el('h3', null, sec, head);
       for (const [k, v] of rows) { const r = el('div', 'help-row', sec); el('kbd', null, r, k); el('span', null, r, v); }
     }
+    const basics = wbBasics(box);
+    const tabBtns = {};
+    const pick = (which) => {
+      for (const k in tabBtns) { setClass(tabBtns[k], 'on', k === which); tabBtns[k].setAttribute('aria-selected', k === which); }
+      basics.style.display = which === 'basics' ? '' : 'none';
+      grid.style.display = which === 'basics' ? 'none' : '';
+    };
+    tabBtns.basics = btn('wb-tab', tabs, 'Basics', () => pick('basics'));
+    tabBtns.controls = btn('wb-tab', tabs, 'Controls', () => pick('controls'));
+    for (const k in tabBtns) tabBtns[k].setAttribute('role', 'tab');
+    pick(startTab === 'controls' ? 'controls' : 'basics');
     const close = () => { shade.remove(); if (onClose) onClose(); };
     btn('big-btn', box, 'Understood', close);
     return { close, node: shade };
@@ -622,6 +721,17 @@ var MC = globalThis.MC || (globalThis.MC = {});
     tip.style.display = 'none';
     let tipFor = null;
 
+    /* ----- field advisor (js/coach.js) ----- */
+    const coach = MC.Coach ? MC.Coach.create(game, playerId) : null;
+    const coachCard = el('div', 'coach', hud);
+    coachCard.style.display = 'none';
+    const coachRing = el('div', 'coach-ring', hud);
+    coachRing.style.display = 'none';
+    el('i', 'coach-ring-a', coachRing); el('i', 'coach-ring-b', coachRing);
+    const coachRingLabel = el('span', 'coach-ring-label', coachRing);
+    const coachArrow = el('i', 'coach-ring-arrow', coachRing);
+    let coachNow = null, coachSig = '', coachTarget = null, coachBar = null, coachFocus = null, coachFirst = true, coachTimer = 0, coachBell = 0;
+
     /* ----- queries ----- */
     const ent = (id) => game.entities.get(id);
     const alive = (e) => e && !e.dead;
@@ -662,12 +772,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
     /* ----- messages ----- */
     const recent = new Map();
-    function toast(text, kind, key, cool) {
+    function toast(text, kind, key, cool, onClick) {
       const now = performance.now();
       key = key || text;
       if (recent.get(key) > now) return;
       recent.set(key, now + (cool || 2500));
-      const t = el('div', 'toast ' + (kind || ''), toasts, text);
+      const t = el('div', 'toast ' + (kind || '') + (onClick ? ' ph-tap' : ''), toasts, text);
+      if (onClick) t.addEventListener('click', () => { onClick(); t.remove(); });
       while (toasts.children.length > 5) toasts.firstChild.remove();
       setTimeout(() => {
         // fold the row away so the ones below slide up instead of jumping
@@ -679,21 +790,100 @@ var MC = globalThis.MC || (globalThis.MC = {});
     }
     const nameOf = (what) => (MC.DEFS[what] && MC.DEFS[what].name) || (MC.SUPERS[what] && MC.SUPERS[what].name) || what || '';
     function alertAt(ev) { if (ev.x !== undefined && ev.y !== undefined) lastAlert = { x: ev.x, y: ev.y }; }
+    /* ----- placement feedback + actionable alerts (ph-) ----- */
+    function phJump(ev) { return ev.x !== undefined && ev.y !== undefined ? () => glideTo(ev.x, ev.y) : null; }
+    function phReason(p) { return MC.placeReason ? MC.placeReason(game, playerId, p.type, p.tx, p.ty) : ''; }
+    function phNeed() {
+      for (const c in me.queues) for (const it of me.queues[c]) {
+        if (it.ready || it.onHold) continue;
+        const d = MC.DEFS[it.type];
+        if (d) return Math.ceil(MC.costFor(me.nation, it.type) * (1 - it.progress));
+      }
+      return 0;
+    }
+    const phTip = el('div', 'ph-tip', hud);
+    phTip.style.display = 'none';
+    let phInput = performance.now(), phNudgeT = 0, phNudged = 0, phLast = '';
+    on(window, 'pointerdown', () => { phInput = performance.now(); });
+    on(window, 'keydown', () => { phInput = performance.now(); });
+    function phUpdateTip() {
+      const p = view.placing;
+      if (!p || !mouse.over || !mouse.inside || ui.paused) { if (phTip.style.display !== 'none') phTip.style.display = 'none'; return ''; }
+      const why = p.ok ? '' : phReason(p);
+      setText(phTip, p.ok ? 'Clear' : why || 'Cannot build here');
+      setClass(phTip, 'bad', !p.ok);
+      setClass(phTip, 'good', p.ok);
+      phTip.style.display = '';
+      phTip.style.left = (mouse.cx + 18) + 'px';
+      phTip.style.top = (mouse.cy + 20) + 'px';
+      return p.ok ? '' : why;
+    }
+    function phNudge(now) {
+      if (!settings.hints || ui.paused || game.over || me.defeated || now - phNudgeT < 10000) return;
+      phNudgeT = now;
+      if (now - phInput < 25000 || now - phNudged < 60000 || view.placing) return;
+      for (const [role, label, cat] of [['barracks', 'Barracks', 'infantry'], ['factory', 'Factory', 'vehicle']]) {
+        const b = [...game.entities.values()].find((e) => mine(e) && e.kind === 'building' && e.def.role === role && e.buildAnim >= 1);
+        if (!b || (me.queues[cat] || []).length) continue;
+        const cheapest = Math.min(...Object.keys(MC.DEFS).filter((id) => MC.DEFS[id].cat === cat && MC.canProduce(game, playerId, id)).map((id) => MC.costFor(me.nation, id)));
+        if (!(me.credits >= cheapest)) continue;
+        phNudged = now;
+        toast(label + ' is idle (click)', 'warn', 'idle' + role, 60000, () => { select([b], false); glideTo(b.x, b.y); });
+        return;
+      }
+      if (game.time > 300) {
+        const idle = [...game.entities.values()].filter((e) => mine(e) && e.kind === 'unit' && e.def.weapon && e.def.cat !== 'air' && e.order && e.order.type === 'idle');
+        if (idle.length >= 3) { phNudged = now; toast(idle.length + ' units idle (click)', 'warn', 'idleunits', 90000, () => { select(idle, false); glideTo(idle[0].x, idle[0].y); }); }
+      }
+    }
+    /* ----- recap tracking (read-only observer, UI layer only) ----- */
+    const rec = { firstBarracks: null, firstFactory: null, firstDefence: null, firstRadar: null, firstPower2: null, powers: 0, firstAttack: null, peakArmy: 0, armySecs: 0, idleSecs: 0, lowPowerSecs: 0, peakCredits: 0, t: 0 };
+    function recapBuilt(what) {
+      const d = MC.DEFS[what]; if (!d) return;
+      const t = game.time;
+      if (d.role === 'barracks' && rec.firstBarracks === null) rec.firstBarracks = t;
+      else if (d.role === 'factory' && rec.firstFactory === null) rec.firstFactory = t;
+      else if (d.role === 'radar' && rec.firstRadar === null) rec.firstRadar = t;
+      else if (d.cat === 'defense' && d.role !== 'wall' && rec.firstDefence === null) rec.firstDefence = t;
+      else if (d.role === 'power' && ++rec.powers === 2) rec.firstPower2 = t;
+    }
+    function recapTick(dt) {
+      if (game.over || me.defeated || ui.paused) return;
+      rec.t += dt;
+      if (me.lowPower) rec.lowPowerSecs += dt;
+      if (me.credits > rec.peakCredits) rec.peakCredits = me.credits;
+      if (rec.firstAttack === null && me.stats && me.stats.killed > 0) rec.firstAttack = game.time;
+      if (rec.t - (rec.lastScan || 0) < 1) return;
+      const span = rec.t - (rec.lastScan || 0); rec.lastScan = rec.t;
+      let army = 0, idle = 0;
+      for (const e of game.entities.values()) {
+        if (e.owner !== playerId || e.kind !== 'unit' || e.dead || !e.def.weapon) continue;
+        army++;
+        if (e.order && e.order.type === 'idle' && !e.moving) idle++;
+      }
+      if (army > rec.peakArmy) rec.peakArmy = army;
+      if (army >= 3) { rec.armySecs += span; rec.idleSecs += span * idle / army; }
+    }
+    function recapStats(win) {
+      const s = me.stats || {};
+      return Object.assign({}, rec, { win, time: game.time, built: s.built, lost: s.lost, killed: s.killed, earned: s.earned, credits: me.credits });
+    }
     function handleEvent(ev) {
       audio('handle', ev, game, playerId, renderer.camera);
+      if (coach) coach.note(ev);
       const own = ev.player === playerId;
       const who = game.players[ev.player];
       switch (ev.type) {
         case 'ready': if (own) toast(nameOf(ev.what) + ' ready for deployment', 'good'); break;
-        case 'built': case 'trained': if (own) alertAt(ev); break;
-        case 'lost': if (own) { alertAt(ev); toast('Destroyed: ' + nameOf(ev.what), 'bad', 'lost' + ev.what, 5000); } break;
-        case 'underAttack': if (own) { alertAt(ev); toast('UNDER ATTACK  (Space)', 'bad', 'atk', 8000); marker(ev.x, ev.y, 'attack'); } break;
-        case 'captured': if (own) { alertAt(ev); toast('Captured ' + nameOf(ev.what), 'good'); } break;
+        case 'built': case 'trained': if (own) { alertAt(ev); if (ev.type === 'built') recapBuilt(ev.what); } break;
+        case 'lost': if (own) { alertAt(ev); toast('Destroyed: ' + nameOf(ev.what), 'bad', 'lost' + ev.what, 5000, phJump(ev)); } break;
+        case 'underAttack': if (own) { alertAt(ev); toast('UNDER ATTACK  (Space or click)', 'bad', 'atk', 8000, phJump(ev)); marker(ev.x, ev.y, 'attack'); } break;
+        case 'captured': if (own) { alertAt(ev); toast('Captured ' + nameOf(ev.what), 'good', null, null, phJump(ev)); } break;
         case 'sold': if (own) toast('Sold ' + nameOf(ev.what)); break;
         case 'promoted': if (own) toast(nameOf(ev.what) + ' promoted', 'good', 'promo', 3000); break;
-        case 'lowPower': if (own) toast('Power failing. Build more generators.', 'bad', 'power', 9000); break;
-        case 'noFunds': if (own) toast('Insufficient funds', 'bad', 'funds', 5000); break;
-        case 'cannotPlace': if (own) toast('Cannot build there', 'bad', 'place', 1500); break;
+        case 'lowPower': if (own) toast('Power low: build a power plant', 'bad', 'power', 9000); break;
+        case 'noFunds': if (own) { const need = phNeed(); toast(need ? 'Not enough credits ($' + need + ' needed)' : 'Not enough credits', 'bad', 'funds', 5000); } break;
+        case 'cannotPlace': if (own) { const why = view.placing ? phReason(view.placing) : ''; toast(why ? 'Cannot build: ' + why : 'Cannot build there', 'bad', 'place', 1500); } break;
         case 'radarOn': if (own) toast('Radar online', 'good'); break;
         case 'radarOff': if (own) toast('Radar offline', 'bad'); break;
         case 'defeated': if (who) toast(own ? 'Your command has fallen' : who.name + ' eliminated', own ? 'bad' : 'good'); break;
@@ -1267,6 +1457,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
         setClass(b, 'busy', (me.queues[c] || []).length > 0);
       }
       if (!avail[tab].length) tab = CATS.find((c) => avail[c].length) || 'building';
+      const hintCat = coachTarget ? (coachTarget.type ? MC.DEFS[coachTarget.type].cat : coachTarget.cat) : null;
+      for (const c of CATS) setClass(tabBtns[c], 'nudge', hintCat === c && tab !== c);
       for (const c of CATS) setClass(tabBtns[c], 'on', c === tab);
       const sig = tab + ':' + avail[tab].join();
       if (sig !== gridSig) { gridSig = sig; hideTip(); buildGrid(avail[tab]); }
@@ -1293,6 +1485,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         const can = MC.canProduce(game, playerId, it.type);
         const blocked = !can || (MC.DEFS[it.type].kind === 'building' && !entry && q.length > 0);
         setClass(it.b, 'dim', blocked);
+        setClass(it.b, 'nudge', !!coachTarget && coachTarget.type === it.type);
       }
     }
     function showTip(type, anchor) {
@@ -1309,6 +1502,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
       else if (d.weapon) {
         const w = MC.WEAPONS[d.weapon];
         el('p', null, tip, w.air && w.ground ? 'Hits ground and air.' : w.air ? 'Hits air only.' : 'Hits ground targets.');
+      }
+      if (MC.Counters) {
+        const role = MC.Counters.roleLine(type);
+        if (role) el('p', 'cnt-role', tip, role);
+        const chips = MC.Counters.chipRow(type, document);
+        if (chips) tip.appendChild(chips);
       }
       el('small', null, tip, d.kind === 'building' ? 'Click: build / place · Right click: hold, cancel' : 'Click: train · Shift: ×5 · Right click: hold, cancel');
       tip.style.display = 'block';
@@ -1415,6 +1614,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
           const hp = el('div', 'hp', info);
           selRefs.fill = el('i', null, hp);
           selRefs.detail = el('small', null, info);
+          const cr = MC.Counters && MC.Counters.chipRow(e.type, document);
+          if (cr) info.appendChild(cr);
         } else {
           const chips = el('div', 'chips', top);
           for (const [type, n] of counts) {
@@ -1494,12 +1695,34 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const toggles = el('div', 'toggles', box);
       const mute = btn('soft-btn small', toggles, '', () => { settings.muted = !settings.muted; saveSettings(); applyAudio(); label(); });
       const edge = btn('soft-btn small', toggles, '', () => { settings.edge = !settings.edge; saveSettings(); label(); });
-      function label() { mute.textContent = settings.muted ? 'Sound: muted' : 'Sound: on'; edge.textContent = 'Edge scroll: ' + (settings.edge ? 'on' : 'off'); }
+      const hintsBtn = btn('soft-btn small', toggles, '', () => { settings.hints = !settings.hints; saveSettings(); label(); coachSig = ''; });
+      function label() { mute.textContent = settings.muted ? 'Sound: muted' : 'Sound: on'; edge.textContent = 'Edge scroll: ' + (settings.edge ? 'on' : 'off'); hintsBtn.textContent = 'Hints: ' + (settings.hints ? 'on' : 'off'); }
       label();
       btn('big-btn', box, 'Resume battle', () => togglePause(false));
       btn('soft-btn', box, 'How to play', openHelp);
       let sure = false;
       const q = btn('soft-btn', box, 'Abandon mission', () => { if (sure) quit(); else { sure = true; q.textContent = 'Confirm retreat? Click again'; } });
+    }
+    function recapBlock(box, win) {
+      if (!MC.Recap) return;
+      const st = recapStats(win);
+      const wrap = el('div', 'rc-wrap', box);
+      el('h3', 'rc-head', wrap, "Commander's review");
+      const list = el('div', 'rc-tips', wrap);
+      for (const t of MC.Recap.pick(st)) {
+        const c = el('div', 'rc-tip ' + t.tone, list);
+        el('span', 'rc-mark', c, t.tone === 'good' ? '\u2713' : t.tone === 'warn' ? '!' : '\u203A');
+        const b = el('div', 'rc-body', c);
+        el('b', null, b, t.title);
+        el('p', null, b, t.text);
+      }
+      const strip = el('div', 'rc-order', wrap);
+      el('span', 'rc-order-h', strip, 'Build order');
+      for (const [label, v] of [['Power 2', st.firstPower2], ['Barracks', st.firstBarracks], ['Radar', st.firstRadar], ['Factory', st.firstFactory], ['Defence', st.firstDefence]]) {
+        const s = el('span', 'rc-step' + (v === null ? ' none' : ''), strip);
+        el('small', null, s, label);
+        el('b', null, s, v === null ? '\u2014' : clock(v));
+      }
     }
     function showEnd(win, canWatch) {
       hideTip(); cancelModes();
@@ -1525,6 +1748,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         el('b', null, t, String(value));
         el('small', null, t, label);
       }
+      try { recapBlock(box, win); } catch (err) { /* recap is optional */ }
       const table = el('table', 'stats', el('div', 'stats-wrap', box));
       const hr = el('tr', null, table);
       for (const h of ['Commander', 'Built', 'Lost', 'Defeated', 'Earned']) el('th', null, hr, h);
@@ -1545,6 +1769,97 @@ var MC = globalThis.MC || (globalThis.MC = {});
     }
 
     /* ----- per frame ----- */
+    /* ----- field advisor card ----- */
+    function coachAct(a) {
+      if (a.action === 'mcv') {
+        const u = [...game.entities.values()].find((e) => mine(e) && e.def.deploysTo);
+        if (u) { select([u], false); glideTo(u.x, u.y); }
+      } else if (a.action === 'alert' && lastAlert) glideTo(lastAlert.x, lastAlert.y);
+      else if (a.target) {
+        const cat = a.target.type ? MC.DEFS[a.target.type].cat : a.target.cat;
+        if (cat) { tab = cat; refreshSidebar(); }
+        hud.classList.add('drawer-open');
+        sfx('click');
+      } else if (a.focus) glideTo(a.focus.x, a.focus.y);
+    }
+    function coachRender(a) {
+      coachCard.innerHTML = '';
+      if (!a) { coachCard.style.display = 'none'; return; }
+      coachCard.style.display = '';
+      coachCard.dataset.tone = a.tone || 'go';
+      const badge = el('div', 'coach-badge', coachCard);
+      svg(a.icon || 'target', badge);
+      const main = el('div', 'coach-main', coachCard);
+      const top = el('div', 'coach-top', main);
+      const total = a.track ? a.track.length : 0;
+      el('span', 'coach-kicker', top, a.tone === 'warn' ? 'Warning' : a.tone === 'ready' ? 'Ready' : a.tone === 'info' ? 'Advisor' : 'Next order' + (total && a.step >= 0 ? '  ·  ' + (a.step + 1) + ' / ' + total : ''));
+      const x = btn('coach-x', top, '×', () => { coach.dismiss(a.id); coachSig = ''; coachNow = null; coachRender(null); });
+      x.title = 'Hide this tip for now';
+      el('h4', null, main, a.title);
+      const body = el('p', null, main, view.placing && a.placeType ? 'Click open ground to build it. Right click cancels.' : a.body || '');
+      if (a.track) {
+        const row = el('div', 'coach-track', main);
+        a.track.forEach((c, i) => el('span', 'cstep' + (c.done ? ' done' : i === a.step ? ' now' : ''), row, c.label));
+      }
+      if (a.progress !== undefined) {
+        const bar = el('div', 'coach-bar', main);
+        coachBar = el('i', null, bar);
+        coachBar.style.width = Math.round(a.progress * 100) + '%';
+      } else coachBar = null;
+      const label = a.action === 'mcv' ? 'Select it' : a.action === 'alert' ? 'Jump there' : a.target ? 'Show me' : a.focus ? 'Look' : '';
+      if (label) btn('coach-go', main, label, () => coachAct(a));
+    }
+    function coachTick(dt) {
+      coachTimer += dt;
+      const on = coach && settings.hints && !ui.paused && !game.over && !me.defeated;
+      if (!on) {
+        if (coachNow) { coachNow = null; coachSig = ''; coachTarget = null; coachFocus = null; coachCard.style.display = 'none'; coachRing.style.display = 'none'; hud.classList.remove('coach-on'); }
+        return;
+      }
+      if (coachTimer >= 0.25) {
+        coachTimer = 0;
+        let a = coach.advise();
+        // stay quiet for the first seconds: let the player look around first
+        if (game.time < 2.5) a = null;
+        const sig = a ? a.id + '|' + a.title + '|' + a.body + '|' + (view.placing ? 1 : 0) + '|' + (a.hold ? 1 : 0) : '';
+        if (sig !== coachSig) {
+          const changedId = (a && a.id) !== (coachNow && coachNow.id);
+          coachSig = sig;
+          coachNow = a;
+          coachRender(a);
+          hud.classList.toggle('coach-on', !!a);
+          if (a && changedId) {
+            coachCard.classList.remove('swap'); void coachCard.offsetWidth; coachCard.classList.add('swap');
+            if (performance.now() - coachBell > 4000 && !coachFirst) { sfx(a.tone === 'warn' ? 'deny' : 'hint'); coachBell = performance.now(); }
+            // the first time a build tip appears, bring its tab forward
+            if (a.target) {
+              const cat = a.target.type ? MC.DEFS[a.target.type].cat : a.target.cat;
+              if (cat && (me.queues[tab] || []).length === 0) { tab = cat; refreshSidebar(); }
+            }
+            coachFirst = false;
+          }
+        } else if (a && coachBar && a.progress !== undefined) coachBar.style.width = Math.round(a.progress * 100) + '%';
+        coachTarget = a ? a.target || null : null;
+        coachFocus = a && a.focus ? a.focus : null;
+        const drawerHint = !!coachTarget && !hud.classList.contains('drawer-open');
+        const db = hud.querySelector('.drawer-btn');
+        if (db) setClass(db, 'nudge', drawerHint);
+      }
+      // the pulsing ring on the map, or an arrow at the screen edge when it is out of view
+      if (coachFocus) {
+        const p = renderer.worldToScreen(coachFocus.x, coachFocus.y);
+        const sr = side.getBoundingClientRect();
+        const maxX = Math.min(canvas.clientWidth, sr.left > 0 ? sr.left : canvas.clientWidth) - 28;
+        const inside = p.x > 28 && p.x < maxX && p.y > 60 && p.y < canvas.clientHeight - 28;
+        const x = clamp(p.x, 28, maxX), y = clamp(p.y, 60, canvas.clientHeight - 28);
+        coachRing.style.display = '';
+        coachRing.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
+        setClass(coachRing, 'edge', !inside);
+        if (!inside) coachArrow.style.transform = 'rotate(' + Math.atan2(p.y - y, p.x - x) + 'rad)';
+        setText(coachRingLabel, inside ? coachFocus.label || '' : '');
+      } else if (coachRing.style.display !== 'none') coachRing.style.display = 'none';
+    }
+
     function update(dt) {
       if (destroyed) return;
       view.time += dt;
@@ -1565,7 +1880,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
       else if (hover) cursor = hover.owner >= 0 && MC.isEnemy(game, playerId, hover.owner) && ownUnits().length ? 'crosshair' : 'pointer';
       if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
 
-      const hint = view.placing ? 'Click to place · Right click to cancel'
+      const phWhy = phUpdateTip();
+      phNudge(performance.now());
+      const hint = view.placing ? (phWhy ? 'Cannot build here: ' + phWhy + ' · Right click to cancel' : 'Click to place · Right click to cancel')
         : view.targeting && view.targeting.ability !== undefined ? 'Choose a target: ' + view.targeting.name
         : view.targeting ? (MC.SUPERS[view.targeting.super].twoPoint ? (view.targeting.from ? 'Select the destination' : 'Select the strike group') : 'Designate target: ' + MC.SUPERS[view.targeting.super].name)
           : mode === 'sell' ? 'Click a building to sell it' : mode === 'repair' ? 'Click a building to repair it'
@@ -1604,6 +1921,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
         setClass(mapBox, 'off', !me.radar);
         setText(timeText, clock(game.time));
       }
+      coachTick(dt);
+      recapTick(dt);
       engineTimer += dt;
       if (engineTimer >= 0.15) {
         engineTimer = 0;
