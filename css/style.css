@@ -572,3 +572,14 @@ option { background: var(--steel); }
 .ph-tip.good { color: #7dff9a; border-color: rgba(90, 220, 120, .5); }
 .toast.ph-tap { pointer-events: auto; cursor: pointer; }
 .toast.ph-tap:hover { filter: brightness(1.25); }
+/* phone landscape: keep the advisor card small and out of the base */
+@media (max-height: 520px) and (min-width: 600px) {
+  .coach { top: 8px; left: 8px; transform: none; width: min(320px, calc(50% - 60px)); padding: 6px 9px; gap: 8px; }
+  .coach.swap { animation: none; }
+  .coach-badge { width: 26px; height: 26px; }
+  .coach h4 { font-size: 13px; }
+  .coach p { font-size: 10.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .coach-go { margin-top: 5px; padding: 4px 11px; }
+  .coach-bar { margin-top: 6px; }
+}
+@media (max-width: 900px), (max-height: 520px) { .hud.drawer-open .toasts { right: 262px; max-width: min(240px, calc(100vw - 290px)); } }

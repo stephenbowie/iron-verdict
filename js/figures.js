@@ -516,7 +516,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         T.box(c, -0.058, 0.9, 0, 0.012, 0.09, 0.1, ironD);                   // neck guard
         T.loft(c, [[0.004, 0.858, 0, 0.056, 0.06], [0.004, 0.828, 0, 0.074, 0.104]], iron, 11);
       } else if (nation === 'ashkar') {
-        const cl = C('#bfa26a', 15, 0.96), clD = C('#7a5a34', 15, 0.96), dk = C('#201912', 15, 0.9);
+        const cl = C('#8a7048', 15, 0.97), clD = C('#4e3a22', 15, 0.97), dk = C('#201912', 15, 0.9);
         T.loft(c, [[0, 0.935, 0, 0.076, 0.072], [0, 0.966, 0, 0.084, 0.08], [0, 0.995, 0, 0.071, 0.067], [0, 1.014, 0, 0.034, 0.032]], cl, 12);
         T.loft(c, [[0.004, 0.951, 0, 0.086, 0.082], [0.004, 0.958, 0, 0.086, 0.082]], clD, 12);
         T.loft(c, [[0.014, 0.86, 0, 0.055, 0.052], [0.02, 0.89, 0, 0.056, 0.053], [0.02, 0.916, 0, 0.054, 0.051]], clD, 11);   // face wrap
@@ -737,9 +737,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
         T.rod(14, [0.01, 0.84, 0.0], [-0.22, 0.7, 0.05], 0.018, cloth('#a82018'), { r2: 0.003 });
         T.rod(14, [0.01, 0.84, 0.0], [-0.26, 0.78, -0.07], 0.016, cloth('#a82018'), { r2: 0.002 });
         if (!lo) for (const s of [-1, 1]) {
-          T.box(14, -0.075, 0.86, s * 0.37, 0.11, 0.012, 0.15, ph, { ry: s * 0.9 });
-          T.box(14, -0.14, 0.85, s * 0.46, 0.06, 0.01, 0.1, ph, { ry: s * 1.1 });
-          T.box(14, -0.05, 0.835, s * 0.43, 0.07, 0.012, 0.012, glow(s > 0 ? '#20ff60' : '#ff2020', 2), {});
+          T.rod(14, [-0.07, 0.82, s * 0.1], [-0.2, 0.9, s * 0.5], 0.012, ph, { r2: 0.004 });
+          T.box(14, -0.1, 0.84, s * 0.26, 0.07, 0.01, 0.2, ph, { ry: s * 0.35 });
+          T.box(14, -0.15, 0.87, s * 0.42, 0.045, 0.008, 0.14, ph, { ry: s * 0.35 });
+          T.blob(14, -0.2, 0.9, s * 0.5, 0.014, 0.014, 0.014, glow(s > 0 ? '#20ff60' : '#ff2020', 2));
         }
       } else if (key === 'c_korr') {
         // Warden of the fortress: horned kettle helm, studded greatcoat skirt, spiked pauldrons, banner standard, chain.
@@ -1124,7 +1125,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const DOGS = {
       skarn: { fur: '#59626c', saddle: '#2c343c', tan: '#7a8590', gear: '#262b32', eye: '#5ac8ff', L: 1.07, W: 0.9, M: 1.22, ears: 1.25 },
       caldera: { fur: '#1a1618', saddle: '#0c0a0a', tan: '#2a2426', gear: '#171312', eye: '#ff6a10', L: 1.0, W: 1.14, M: 0.9, ears: 0.8 },
-      norvale: { fur: '#cfcab8', saddle: '#8e8e7a', tan: '#e4dfce', gear: '#50604e', eye: '#6cffb4', L: 1.02, W: 1.02, M: 1.0, ears: 1.1 },
+      norvale: { fur: '#8c897a', saddle: '#454c3c', tan: '#b4ae9a', gear: '#50604e', eye: '#6cffb4', L: 1.02, W: 1.02, M: 1.0, ears: 1.1 },
       meridian: { fur: '#1c2c3c', saddle: '#0c1822', tan: '#2e4656', gear: '#141e28', eye: '#40f0e0', L: 1.12, W: 0.86, M: 1.12, ears: 1.2 },
       varkos: { fur: '#3a1e18', saddle: '#1a0c0a', tan: '#5a2c22', gear: '#2e211d', eye: '#ff2a14', L: 0.98, W: 1.24, M: 0.78, ears: 0.55 },
       ashkar: { fur: '#b08a54', saddle: '#7a5a34', tan: '#d4b880', gear: '#5a4328', eye: '#ff8a1a', L: 1.08, W: 0.84, M: 1.15, ears: 1.5 },

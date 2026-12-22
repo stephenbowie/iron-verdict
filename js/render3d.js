@@ -100,10 +100,23 @@ var MC = globalThis.MC || (globalThis.MC = {});
   }
 
   const cylCache = new Map();
-  const cylGeo = (rt, rb, h, seg) => {
-    const k = rt + ',' + rb + ',' + h + ',' + seg;
+  // perf: cones (one radius ~0) carry a degenerate cap and half-collapsed side triangles; drop them
+  const dropDegenerate = (g) => {
+    const P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, keep = [];
+    for (let i = 0; i < P.count; i += 3) {
+      const ax = P.getX(i + 1) - P.getX(i), ay = P.getY(i + 1) - P.getY(i), az = P.getZ(i + 1) - P.getZ(i), bx = P.getX(i + 2) - P.getX(i), by = P.getY(i + 2) - P.getY(i), bz = P.getZ(i + 2) - P.getZ(i);
+      const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx, ex = P.getX(i + 2) - P.getX(i + 1), ey = P.getY(i + 2) - P.getY(i + 1), ez = P.getZ(i + 2) - P.getZ(i + 1);
+      if (cx * cx + cy * cy + cz * cz > 1e-12 && Math.min(ax * ax + ay * ay + az * az, bx * bx + by * by + bz * bz, ex * ex + ey * ey + ez * ez) > 1.6e-5) keep.push(i);
+    }
+    const mk = (a, n) => { const o = new Float32Array(keep.length * 3 * n); keep.forEach((i, j) => { for (let v = 0; v < 3; v++) for (let c = 0; c < n; c++) o[(j * 3 + v) * n + c] = a.array[(i + v) * n + c]; }); return new THREE.BufferAttribute(o, n); };
+    if (!keep.length) return g;
+    const r = new THREE.BufferGeometry(); r.setAttribute('position', mk(P, 3)); if (N) r.setAttribute('normal', mk(N, 3)); if (U) r.setAttribute('uv', mk(U, 2));
+    return r;
+  };
+  const cylGeo = (rt, rb, h, seg, open) => {
+    const k = rt + ',' + rb + ',' + h + ',' + seg + (open ? 'o' : '');
     let g = cylCache.get(k);
-    if (!g) { g = new THREE.CylinderGeometry(rt, rb, h, seg).toNonIndexed(); if (seg <= 8) g.computeVertexNormals(); cylCache.set(k, g); }
+    if (!g) { g = new THREE.CylinderGeometry(rt, rb, h, seg, 1, !!open).toNonIndexed(); if (rt < 0.01 || rb < 0.01) g = dropDegenerate(g); if (seg <= 8) g.computeVertexNormals(); cylCache.set(k, g); }
     return g;
   };
 
@@ -174,12 +187,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length() || 0.001;
       const mm = new THREE.Matrix4().compose(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2),
         new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(len)), new THREE.Vector3(1, 1, 1));
-      G.add(cylGeo(o.r2 == null ? r : o.r2, r, len, o.seg || 6), mm, m, o.anim);
+      G.add(cylGeo(o.r2 == null ? r : o.r2, r, len, o.seg || 6, r < 0.022), mm, m, o.anim); // perf: hairline rods are open-ended
       return S;
     };
     S.torus = (x, y, z, R, r, m, o) => {
       o = o || {};
-      const g = new THREE.TorusGeometry(R, r, Math.min(o.seg || 8, 4), Math.min(o.n || 28, 22), o.arc || TAU);
+      const g = new THREE.TorusGeometry(R, r, r < 0.012 ? 3 : Math.min(o.seg || 8, 4), Math.min(o.n || 28, R < 0.1 ? 8 : 22), o.arc || TAU);
       G.add(g, xf(x, y, z, o.rx, o.ry, o.rz), m, o.anim);
       return S;
     };
@@ -233,10 +246,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const out = z > 0 ? 1 : -1;
     for (let i = 0; i < n; i++) {
       const wx = x - len / 2 + h * 0.55 + (len - h * 1.1) * i / (n - 1);
-      S.cyl(wx, h * 0.45, z + out * w * 0.46, h * 0.36, w * 0.14, M.gun, { axis: 'z', seg: 10, anim: [4, wx, h * 0.45] });
+      S.cyl(wx, h * 0.45, z + out * w * 0.46, h * 0.36, w * 0.14, M.gun, { axis: 'z', seg: FAC === 'e' ? 8 : 10, anim: [4, wx, h * 0.45] });
       S.box(wx, h * 0.45 - 0.012, z + out * w * 0.54, h * 0.48, 0.024, 0.012, M.metal, { b: 0, anim: [4, wx, h * 0.45] });
     }
-    const sp = 0.085;
+    const sp = FAC === 'e' ? 0.12 : 0.085;
     for (let tx = x - len / 2 + h * 0.3; tx < x + len / 2 - h * 0.3 - sp * 0.5; tx += sp) S.box(tx, h - 0.008, z, sp * 0.55, 0.022, w * 1.06, M.ironD, { b: 0, anim: [3, sp, 0] });
   }
   const tracks = (S, len, gap, h, w) => { if (FAC === 'm') return hover(S, len, gap, h, w); track(S, -gap, len, h, w); track(S, gap, len, h, w); };
@@ -258,7 +271,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   }
   const antenna = (S, x, y, z, h) => { S.rod([x, y, z], [x - h * 0.18, y + h, z], 0.006, M.black); S.ball(x - h * 0.18, y + h, z, 0.014, M.redG, { seg: 6, rows: 4 }); };
   const hatch = (S, x, y, z, r) => { S.cyl(x, y, z, r, 0.035, M.gun, { seg: 12 }); S.box(x, y + 0.03, z, r * 1.2, 0.018, 0.025, M.metal); };
-  const rivets = (S, x0, x1, y, z, step) => { for (let x = x0; x <= x1 + 1e-6; x += step || 0.09) S.ball(x, y, z, 0.012, M.brass, { seg: 4, rows: 2 }); };
+  const rivets = (S, x0, x1, y, z, step) => { for (let x = x0; x <= x1 + 1e-6; x += (step || 0.09) * 1.8) S.ball(x, y, z, 0.012, M.brass, { seg: 4, rows: 2 }); };
   const lights = (S, x, y, z) => { for (const s of [-1, 1]) S.box(x, y, s * z, 0.02, 0.035, 0.06, M.warm, { b: 0 }); };
   const pipes = (S, x, y, z, h) => { for (const s of [-1, 1]) { S.cyl(x, y, s * z, 0.032, h, M.ironD, { seg: 8 }); S.cyl(x, y + h, s * z, 0.04, 0.035, M.black, { seg: 8 }); } };
   const stowage = (S, x, y, z, seed) => { for (let i = 0; i < 4; i++) S.box(x + (hash(i, seed) - 0.5) * 0.14, y, z + (i - 1.5) * 0.075, 0.07 + hash(i, seed, 2) * 0.05, 0.05 + hash(i, seed, 3) * 0.04, 0.065, i & 1 ? M.olive : M.tan); };
@@ -571,17 +584,17 @@ var MC = globalThis.MC || (globalThis.MC = {});
     e_transport(a) {
       const S = a.body, P = DM;
       S.prism(hsE(0.8, 0.43), -0.1, 0.1, M.rubber, { tx: 0.98 });
-      for (let i = 0; i < 13; i++) for (const s of [-1, 1]) S.cyl(-0.7 + i * 0.12, -0.08, s * 0.42, 0.04, 0.09, M.rubber, { seg: 5 });
+      for (let i = 0; i < 7; i++) for (const s of [-1, 1]) S.cyl(-0.7 + i * 0.24, -0.08, s * 0.42, 0.04, 0.09, M.rubber, { seg: 5 });
       S.prism(hsE(0.78, 0.4), -0.02, 0.1, P.anti, { tx: 1.02 });
       S.prism(hsE(0.78, 0.4), 0.07, 0.15, P.m, { tx: 0.98 });
       S.prism(hsE(0.74, 0.34), 0.22, 0.02, P.l);
       for (const s of [-1, 1]) {
         S.box(-0.04, 0.07, s * 0.385, 1.44, 0.2, 0.05, P.h, { b: 0.012 });
-        for (let i = 0; i < 9; i++) S.box(-0.62 + i * 0.16, 0.07, s * 0.42, 0.05, 0.22, 0.035, P.l);
+        for (let i = 0; i < 5; i++) S.box(-0.62 + i * 0.3, 0.07, s * 0.42, 0.07, 0.22, 0.035, P.l);
         rivets(S, -0.64, 0.58, 0.22, s * 0.412, 0.08); rivets(S, -0.64, 0.58, 0.12, s * 0.412, 0.08);
         S.box(0.0, 0.2, s * 0.405, 1.36, 0.035, 0.03, M.rust, { b: 0 });
-        for (let i = 0; i < 6; i++) S.cone(-0.52 + i * 0.2, 0.27, s * 0.395, 0.022, 0.1, M.metal, { seg: 4 });
-        for (let i = 0; i < 6; i++) S.torus(-0.4 + i * 0.1, 0.12 - Math.sin(i / 5 * Math.PI) * 0.03, s * 0.432, 0.035, 0.008, M.gun, { rx: i & 1 ? 0.9 : 0, seg: 4, n: 8 });
+        for (let i = 0; i < 4; i++) S.cone(-0.52 + i * 0.3, 0.27, s * 0.395, 0.025, 0.1, M.metal, { seg: 4 });
+        for (let i = 0; i < 6; i += 2) S.torus(-0.4 + i * 0.1, 0.12 - Math.sin(i / 5 * Math.PI) * 0.03, s * 0.432, 0.035, 0.008, M.gun, { rx: i & 1 ? 0.9 : 0, seg: 4, n: 8 });
         S.cyl(0.64, 0.14, s * 0.26, 0.03, 0.24, P.l, { rx: Math.PI / 2 * 0.0, seg: 6 }); S.rod([0.66, 0.2, s * 0.3], [0.8, 0.34, s * 0.12], 0.018, M.gun);
       }
       S.box(0.8, 0.07, 0, 0.1, 0.46, 0.6, P.h, { rz: -0.3, b: 0.014 });
@@ -745,14 +758,14 @@ var MC = globalThis.MC || (globalThis.MC = {});
       S.prism(hsE(1.08, 0.31), 0.3, 0.012, P.l);
       for (const s of [-1, 1]) {
         S.box(0.0, 0.14, s * 0.425, 2.2, 0.02, 0.03, M.rust, { b: 0 }); rivets(S, -1.0, 1.0, 0.23, s * 0.405, 0.1); rivets(S, -1.0, 1.0, 0.17, s * 0.425, 0.1);
-        for (let i = 0; i < 11; i++) S.box(-1.0 + i * 0.2, 0.14, s * 0.43, 0.04, 0.14, 0.03, P.l);
-        for (let i = 0; i < 8; i++) S.box(-0.7 + i * 0.18, 0.2, s * 0.43, 0.035, 0.012, 0.02, M.warm, { b: 0 });
-        for (let i = 0; i < 22; i++) S.box(-0.98 + i * 0.09, 0.31, s * 0.33, 0.045, 0.06, 0.045, P.l);
+        for (let i = 0; i < 6; i++) S.box(-1.0 + i * 0.4, 0.14, s * 0.43, 0.06, 0.14, 0.03, P.l);
+        for (let i = 0; i < 4; i++) S.box(-0.7 + i * 0.36, 0.2, s * 0.43, 0.06, 0.012, 0.02, M.warm, { b: 0 });
+        for (let i = 0; i < 11; i++) S.box(-0.98 + i * 0.18, 0.31, s * 0.33, 0.08, 0.06, 0.045, P.l);
         for (let i = 0; i < 6; i++) S.cone(0.5 + i * 0.1, 0.15, s * (0.42 - i * 0.04), 0.03, 0.12, M.metal, { rz: -Math.PI / 2, seg: 4 });
         S.box(0.78, 0.3, s * 0.2, 0.34, 0.1, 0.07, P.h, { ry: -s * 0.4, b: 0.012 }); S.box(0.99, 0.34, s * 0.18, 0.012, 0.025, 0.04, M.redG, { b: 0 });
         S.box(-0.2, 0.31, s * 0.2, 0.36, 0.12, 0.09, P.m, { rz: 0, b: 0.014 });
         for (let i = 0; i < 3; i++) { S.cyl(-0.3 + i * 0.1, 0.43, s * 0.2, 0.026, 0.02, M.black, { seg: 6 }); S.cone(-0.3 + i * 0.1, 0.45, s * 0.2, 0.024, 0.06, M.redG, { seg: 6, rx: s * 0.0 }); }
-        for (let i = 0; i < 4; i++) S.torus(0.3 + i * 0.04 * 0, 0.2, s * 0.43, 0.035, 0.008, M.gun, { rx: i & 1 ? 0.9 : 0, seg: 4, n: 8 });
+        for (let i = 0; i < 2; i++) S.torus(0.3 + i * 0.04 * 0, 0.2, s * 0.43, 0.035, 0.008, M.gun, { rx: i & 1 ? 0.9 : 0, seg: 4, n: 8 });
       }
       S.cone(1.26, 0.12, 0, 0.1, 0.3, P.l, { axis: 'x', seg: 6 }); for (const s of [-1, 1]) { S.rod([1.0, 0.3, s * 0.12], [1.3, 0.62, s * 0.24], 0.04, M.metal, { r2: 0.006, seg: 5 }); S.cone(1.1, 0.09, s * 0.17, 0.03, 0.18, M.metal, { axis: 'x', seg: 4 }); }
       S.box(-0.16, 0.3, 0, 0.42, 0.18, 0.36, P.l, { b: 0.025 }); S.box(-0.16, 0.48, 0, 0.34, 0.16, 0.3, P.m, { b: 0.02 }); S.box(-0.16, 0.64, 0, 0.26, 0.12, 0.26, P.h, { b: 0.02 }); S.box(-0.16, 0.76, 0, 0.32, 0.03, 0.32, P.l);
@@ -770,8 +783,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     e_zeppelin(a) {
       const S = a.body, P = DM, m = mat('#4a463c', 0.62, 0.45, 0, 0, 10);
       const rib = (x) => 0.462 * Math.sqrt(Math.max(0, 1 - (x / 1.081) * (x / 1.081)));
-      S.ball(0, 0.55, 0, 0.46, m, { sx: 2.35, sz: 1.05, seg: 26, rows: 16 });
-      for (const x of [-0.72, -0.48, -0.24, 0.0, 0.24, 0.48, 0.72]) S.torus(x, 0.55, 0, rib(x), 0.02, P.l, { ry: Math.PI / 2, n: 22, seg: 3 });
+      S.ball(0, 0.55, 0, 0.46, m, { sx: 2.35, sz: 1.05, seg: 22, rows: 14 });
+      for (const x of [-0.6, -0.2, 0.0, 0.6]) S.torus(x, 0.55, 0, rib(x), 0.02, P.l, { ry: Math.PI / 2, n: 16, seg: 3 });
       S.torus(0.3, 0.55, 0, rib(0.3), 0.042, M.team, { ry: Math.PI / 2, n: 24, seg: 4 });
       S.box(0, 0.99, 0, 1.4, 0.05, 0.14, P.l); rivets(S, -0.6, 0.6, 1.02, 0, 0.08);
       S.box(0.0, 0.07, 0, 1.3, 0.05, 0.1, P.l);
@@ -794,7 +807,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       S.box(0.51, 0.04, 0, 0.012, 0.04, 0.12, M.redG, { b: 0 });
       for (const x of [-0.2, 0.0, 0.2]) { S.cyl(x, -0.2, 0, 0.032, 0.14, M.gun, { seg: 6 }); S.cone(x, -0.28, 0, 0.032, 0.09, M.red, { rx: Math.PI, seg: 6 }); S.rod([x, -0.04, 0], [x, -0.08, 0], 0.006, M.black); }
       S.box(-0.1, -0.075, 0, 0.7, 0.03, 0.1, P.l);
-      for (let i = 0; i < 4; i++) S.torus(-0.4 + i * 0.26, 0.06 - Math.sin(i / 3 * Math.PI) * 0.0, 0.17, 0.035, 0.008, M.gun, { rx: i & 1 ? 0.9 : 0, seg: 4, n: 8 });
+      for (let i = 0; i < 4; i += 2) S.torus(-0.4 + i * 0.26, 0.06 - Math.sin(i / 3 * Math.PI) * 0.0, 0.17, 0.035, 0.008, M.gun, { rx: i & 1 ? 0.9 : 0, seg: 4, n: 8 });
       gun(S, 0.3, 0.03, 0, 0.3, 0.025);
       a.muzzle = [0.6, 0.03];
     },
@@ -877,7 +890,6 @@ var MC = globalThis.MC || (globalThis.MC = {});
     for (let i = 0; i < n; i++) {
       const hh = h * (i % 3 === 1 ? 0.8 : 1), cx = x0 + st * (i + 0.5);
       S.box(cx, y + h - hh, z, st * 0.9, hh, 0.026, i % 4 === 2 ? M.rust : M.ironD, { b: 0, ry: (hash(i, seed) - 0.5) * 0.05 });
-      S.box(cx, y + h * 0.5, z + o, st * 0.7, 0.012, 0.008, M.gun, { b: 0 });
     }
   }
   function eStack(S, x, y, z, h, glow) {
@@ -1072,7 +1084,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
   // Iron Dominion building materials and small helpers
   const EBONE = mat('#8c8068', 0.85, 0.05, 0, 0, 5), EBAN = mat('#4a110d', 0.9, 0, 0, 0, 5), ECOAL = mat('#17110d', 0.95, 0.1, 0, 0, 5);
-  const eChainLinks = (S, p, q, sag, gap) => { const n = Math.max(3, Math.round(Math.hypot(q[0] - p[0], q[2] - p[2]) / (gap || 0.13))); for (let i = 1; i < n; i++) { const k = i / n; S.box(p[0] + (q[0] - p[0]) * k, p[1] - Math.sin(k * Math.PI) * sag, p[2] + (q[2] - p[2]) * k, 0.07, 0.03, 0.03, M.gun, { b: 0, ry: i & 1 ? 0 : Math.PI / 2, rx: i & 1 ? 0 : 0.5 }); } };
+  const eChainLinks = (S, p, q, sag, gap) => { const n = Math.max(3, Math.round(Math.hypot(q[0] - p[0], q[2] - p[2]) / ((gap || 0.13) * 1.8))); for (let i = 1; i < n; i++) { const k = i / n; S.box(p[0] + (q[0] - p[0]) * k, p[1] - Math.sin(k * Math.PI) * sag, p[2] + (q[2] - p[2]) * k, 0.07, 0.03, 0.03, M.gun, { b: 0, ry: i & 1 ? 0 : Math.PI / 2, rx: i & 1 ? 0 : 0.5 }); } };
   // ---------------------------------------------------------------- buildings
   // Footprint centred on the origin; size in tiles.
   function kit(S) {
@@ -1089,15 +1101,14 @@ var MC = globalThis.MC || (globalThis.MC = {});
         }
         if (faction === 'ember') { // scorched iron apron, spiked corner posts, razor wire on three sides, hanging chain across the front
           S.box(0, 0, 0, w - 0.02, 0.06, d - 0.02, M.ironD, { b: 0 }); S.box(0, 0.05, 0, w - 0.2, 0.03, d - 0.2, M.concD, { b: 0 });
-          for (let i = 0; i < 4; i++) S.box((hash(i, w * 7, 1) - 0.5) * (w - 0.5), 0.079, (hash(i, d * 7, 2) - 0.5) * (d - 0.5), 0.16 + hash(i, 3, 3) * 0.3, 0.004, 0.12 + hash(i, 5, 5) * 0.22, i & 1 ? M.black : M.rust, { b: 0, ry: i });
+          for (let i = 0; i < 2; i++) S.box((hash(i, w * 7, 1) - 0.5) * (w - 0.5), 0.079, (hash(i, d * 7, 2) - 0.5) * (d - 0.5), 0.16 + hash(i, 3, 3) * 0.3, 0.004, 0.12 + hash(i, 5, 5) * 0.22, i & 1 ? M.black : M.rust, { b: 0, ry: i });
           const ax = w / 2 - 0.09, az = d / 2 - 0.09;
           for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
             const x = sx * ax, z = sz * az;
-            S.box(x, 0.05, z, 0.15, 0.22, 0.15, M.iron, { b: 0 }); S.box(x, 0.25, z, 0.19, 0.04, 0.19, M.ironD, { b: 0 }); S.cone(x, 0.29, z, 0.07, 0.26, M.metal, { seg: 4 });
+            S.box(x, 0.05, z, 0.15, 0.22, 0.15, M.iron, { b: 0 }); S.cone(x, 0.25, z, 0.09, 0.3, M.metal, { seg: 4 });
             if (sz > 0) S.box(x, 0.15, z + 0.076, 0.04, 0.05, 0.012, M.orange, { b: 0 });
           }
           K.wire(-ax, -az, ax, -az, 0.07, 0.16); K.wire(-ax, -az, -ax, az, 0.07, 0.16); K.wire(ax, -az, ax, az, 0.07, 0.16);
-          eChainLinks(S, [-ax, 0.2, az], [ax, 0.2, az], 0.09, 0.2);
           return;
         }
         const base = faction === 'ember' ? M.ironD : faction === 'neutral' ? M.concD : M.steelD;
@@ -1136,15 +1147,15 @@ var MC = globalThis.MC || (globalThis.MC = {});
           S.box(x, top, z, w + 0.18, 0.08, d + 0.18, M.ironD, { b: 0.015 });
           S.box(x, top + 0.08, z, w - 0.04, 0.035, d - 0.04, M.ironD, { b: 0 });
           K.roof(x, top + 0.115, z, w - 0.06, d - 0.06);
-          const ns = Math.max(3, Math.round((w + 0.18) / 0.5));
+          const ns = Math.max(2, Math.round((w + 0.18) / 0.8));
           for (let i = 0; i < ns; i++) S.cone(x - (w + 0.18) / 2 + (i + 0.5) * (w + 0.18) / ns, top + 0.08, z + hz + 0.07, 0.03, 0.13, M.metal, { seg: 4 });
-          const nb = Math.max(3, Math.round(w / 0.5)), nzz = Math.max(3, Math.round(d / 0.5));
+          const nb = Math.max(2, Math.round(w / 0.8)), nzz = Math.max(2, Math.round(d / 0.8));
           for (let i = 0; i <= nb; i++) S.box(x - hx + 0.1 + i * (w - 0.2) / nb, top + 0.115, z - hz + 0.04, 0.15, 0.12, 0.07, M.ironD, { b: 0 });
           for (const s of [-1, 1]) for (let i = 1; i < nzz; i++) S.box(x + s * (hx - 0.04), top + 0.115, z - hz + i * d / nzz, 0.07, 0.12, 0.15, M.ironD, { b: 0 });
           for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
             const px = x + sx * hx, pz = z + sz * hz;
             S.box(px, y, pz, 0.2, h + 0.14, 0.2, M.ironD, { b: 0 }); S.box(px, y + h + 0.1, pz, 0.26, 0.05, 0.26, M.rust, { b: 0 });
-            S.cone(px, y + h + 0.15, pz, 0.1, 0.32, M.iron, { seg: 4 }); S.box(px + sx * 0.101, y + h * 0.7, pz + sz * 0.101, 0.012, 0.1, 0.012, M.orange, { b: 0 });
+            S.cone(px, y + h + 0.15, pz, 0.1, 0.32, M.iron, { seg: 4 });
           }
           for (const s of [-1, 1]) for (let i = 1; i < nz; i += 2) S.box(x + s * (hx + 0.008), y + h * 0.3, z - hz + i * d / nz, 0.012, h * 0.22, 0.05, M.orange, { b: 0 });
           return;
@@ -1156,8 +1167,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
         for (let i = 1; i < n; i++) S.box(x - w / 2 + i * w / n, y + 0.06, z + d / 2, 0.035, h - 0.12, 0.02, M.steelD, { b: 0 });
       },
       // lit windows along the front (+z) face
-      windows(x, y, z, n, gap, m, w, h) { for (let i = 0; i < n; i++) { const wx = x + (i - (n - 1) / 2) * gap; S.box(wx, y - 0.015, z, (w || 0.1) + 0.04, (h || 0.07) + 0.03, 0.025, M.black, { b: 0 }); S.box(wx, y, z + 0.012, w || 0.1, h || 0.07, 0.012, m, { b: 0 }); } },
-      hazard(x, y, z, w, depth) { const n = Math.max(2, Math.round(w / 0.11)); for (let i = 0; i < n; i++) S.box(x - w / 2 + (i + 0.5) * w / n, y, z, w / n, 0.022, depth || 0.09, i & 1 ? M.black : M.yellow, { b: 0 }); },
+      windows(x, y, z, n, gap, m, w, h) { for (let i = 0; i < n; i++) { const wx = x + (i - (n - 1) / 2) * gap; if (FAC !== 'e') S.box(wx, y - 0.015, z, (w || 0.1) + 0.04, (h || 0.07) + 0.03, 0.025, M.black, { b: 0 }); S.box(wx, y, z + 0.012, w || 0.1, h || 0.07, 0.012, m, { b: 0 }); } },
+      hazard(x, y, z, w, depth) { const n = Math.max(2, Math.round(w / (FAC === 'e' ? 0.17 : 0.11))); for (let i = 0; i < n; i++) S.box(x - w / 2 + (i + 0.5) * w / n, y, z, w / n, 0.022, depth || 0.09, i & 1 ? M.black : M.yellow, { b: 0 }); },
       door(x, z, w, h, glow) {
         S.box(x, 0.08, z, w + 0.12, h + 0.08, 0.07, M.gun); S.box(x, 0.08, z + 0.035, w, h, 0.02, M.black, { b: 0 });
         for (let y = 0.13; y < h; y += 0.085) S.box(x, y, z + 0.05, w - 0.04, 0.035, 0.012, M.ironD, { b: 0 });
@@ -1165,9 +1176,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
         if (FAC === 'm') for (const s of [-1, 1]) { S.rod([x + s * (w / 2 + 0.14), 0.08, z + 0.07], [x + s * (w / 2 + 0.01), h + 0.2, z + 0.07], 0.045, M.steelL); S.rod([x + s * (w / 2 + 0.11), 0.1, z + 0.11], [x + s * (w / 2), h + 0.14, z + 0.11], 0.013, M.cyan); }
         if (FAC === 'e') { // blast door with a toothed jaw lintel, glowing sill and an iron skull above
           S.prism([[x - w / 2 - 0.12, z + 0.02], [x + w / 2 + 0.12, z + 0.02], [x + w / 2 + 0.12, z + 0.12], [x - w / 2 - 0.12, z + 0.12]], h + 0.06, 0.12, M.ironD, { tx: 0.9 });
-          const nt = Math.max(4, Math.round(w / 0.1));
+          const nt = Math.max(3, Math.round(w / 0.15));
           for (let i = 0; i < nt; i++) S.cone(x - w / 2 + (i + 0.5) * w / nt, h + 0.065, z + 0.07, 0.024, 0.09, M.metal, { rx: Math.PI, seg: 4 });
-          for (let i = 0; i < nt - 1; i++) S.cone(x - w / 2 + (i + 1) * w / nt, 0.08, z + 0.07, 0.016, 0.05, M.metal, { seg: 4 });
           S.box(x, 0.075, z + 0.1, w + 0.02, 0.02, 0.1, M.orange, { b: 0 });
           K.plaque(x, h + 0.21, z + 0.1, 0.13);
           return;
@@ -1177,12 +1187,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
       stack(x, z, r, h, m, y) {
         y = y == null ? 0.08 : y;
         if (FAC === 'e') { // furnace flue: ringed tapering shaft, flared sooty crown with a spiked rim and a glowing throat
-          S.cyl(x, y, z, r * 1.3, 0.16, M.concD, { seg: 8 }); S.cyl(x, y + 0.16, z, r * 1.1, 0.05, M.ironD, { seg: 8 });
+          S.cyl(x, y, z, r * 1.3, 0.2, M.concD, { seg: 8 });
           S.cyl(x, y, z, r, h, m, { r2: r * 0.8, seg: 8 });
-          for (const k of [0.35, 0.75]) S.cyl(x, y + h * k, z, r * (1 - 0.2 * k) + 0.012, 0.035, M.rust, { seg: 8 });
-          S.box(x + r * 0.98, y + 0.2, z, 0.012, h * 0.7, 0.025, M.black, { b: 0 });
-          S.cyl(x, y + h, z, r * 1.02, 0.09, M.gun, { r2: r * 1.2, seg: 8 }); S.cyl(x, y + h + 0.09, z, r * 0.96, 0.01, M.black, { seg: 8 }); S.cyl(x, y + h + 0.095, z, r * 0.6, 0.01, M.orange, { seg: 8 });
-          for (let i = 0; i < 4; i++) { const an = i * TAU / 4; S.cone(x + Math.cos(an) * r * 1.1, y + h + 0.06, z + Math.sin(an) * r * 1.1, 0.016, 0.1, M.metal, { seg: 4 }); }
+          S.cyl(x, y + h * 0.5, z, r * 0.88 + 0.012, 0.035, M.rust, { seg: 8 });
+          S.cyl(x, y + h, z, r * 1.02, 0.09, M.gun, { r2: r * 1.2, seg: 7 }); S.cyl(x, y + h + 0.09, z, r * 0.9, 0.012, M.orange, { seg: 6 });
+          for (let i = 0; i < 3; i++) { const an = i * TAU / 3; S.cone(x + Math.cos(an) * r * 1.1, y + h + 0.06, z + Math.sin(an) * r * 1.1, 0.016, 0.1, M.metal, { seg: 4 }); }
           return;
         }
         S.cyl(x, y, z, r * 1.25, 0.14, M.concD); S.cyl(x, y, z, r, h, m, { r2: r * 0.82 });
@@ -1191,13 +1200,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
       },
       mast(x, y, z, h) {
         for (const a of [-1, 1]) for (const b of [-1, 1]) S.rod([x + a * 0.1, y, z + b * 0.1], [x + a * 0.02, y + h, z + b * 0.02], 0.012, M.gun);
-        for (let i = 1; i < 5; i++) { const k = i / 5, r = 0.1 - 0.08 * k; for (const a of [-1, 1]) { S.rod([x - r, y + h * k, z + a * r], [x + r, y + h * k, z + a * r], 0.007, M.metal); S.rod([x + a * r, y + h * k, z - r], [x + a * r, y + h * k, z + r], 0.007, M.metal); } }
+        for (let i = FAC === 'e' ? 2 : 1; i < 5; i += FAC === 'e' ? 4 : 1) { const k = i / 5, r = 0.1 - 0.08 * k; for (const a of [-1, 1]) { S.rod([x - r, y + h * k, z + a * r], [x + r, y + h * k, z + a * r], 0.007, M.metal); S.rod([x + a * r, y + h * k, z - r], [x + a * r, y + h * k, z + r], 0.007, M.metal); } }
         S.rod([x, y + h, z], [x, y + h + 0.22, z], 0.008, M.black); S.ball(x, y + h + 0.23, z, 0.028, M.redG);
       },
-      flag(x, y, z, h) { S.rod([x, y, z], [x, y + h, z], 0.016, M.metal); S.ball(x, y + h, z, 0.025, M.brass); S.box(x + 0.17, y + h - 0.21, z, 0.32, 0.2, 0.012, M.team, { b: 0 }); },
+      flag(x, y, z, h) { S.rod([x, y, z], [x, y + h, z], 0.016, M.metal); S.ball(x, y + h, z, 0.025, M.brass, { seg: 4, rows: 3 }); S.box(x + 0.17, y + h - 0.21, z, 0.32, 0.2, 0.012, M.team, { b: 0 }); },
       bags(x, z, rx, rz, a0, a1, n) { for (let row = 0; row < 2; row++) for (let i = 0; i < n; i++) { const a = a0 + (a1 - a0) * (i + 0.5 + row * 0.5) / n; if (row && i === n - 1) continue; S.ball(x + Math.cos(a) * rx, 0.12 + row * 0.085, z + Math.sin(a) * rz, 0.1, row ? M.tan : mat('#8a7850', 0.95, 0), { sy: 0.55, sx: 0.75, ry: -a, seg: 8, rows: 5 }); } },
       vents(x, y, z, n) { for (let i = 0; i < n; i++) { S.box(x + i * 0.17, y, z, 0.13, 0.07, 0.19, M.metal); S.box(x + i * 0.17, y + 0.07, z, 0.1, 0.012, 0.14, M.black, { b: 0 }); } },
-      pipe(a, b, r, m) { S.rod(a, b, r, m || M.ironD, { seg: 10 }); S.ball(a[0], a[1], a[2], r * 1.25, M.gun, { seg: 8, rows: 6 }); S.ball(b[0], b[1], b[2], r * 1.25, M.gun, { seg: 8, rows: 6 }); },
+      pipe(a, b, r, m) { const o = FAC === 'e' ? { seg: 6, rows: 4 } : { seg: 8, rows: 6 }; S.rod(a, b, r, m || M.ironD, { seg: FAC === 'e' ? 8 : 10 }); S.ball(a[0], a[1], a[2], r * 1.25, M.gun, o); S.ball(b[0], b[1], b[2], r * 1.25, M.gun, o); },
       barrels(x, z, n) { for (let i = 0; i < n; i++) { const bx = x + (i % 3) * 0.14, bz = z + ((i / 3) | 0) * 0.14; S.cyl(bx, 0.08, bz, 0.06, 0.17, i & 1 ? M.olive : M.rust, { seg: 10 }); S.torus(bx, 0.17, bz, 0.062, 0.008, M.gun, { rx: Math.PI / 2, n: 12, seg: 5 }); } },
       crates(x, z, n, seed) { for (let i = 0; i < n; i++) S.box(x + hash(i, seed) * 0.3, 0.08, z + hash(i, seed, 2) * 0.22, 0.13, 0.09 + hash(i, seed, 3) * 0.06, 0.13, i & 1 ? M.olive : M.wood, { ry: hash(i, seed, 4) }); },
       pipeRing(x, y, z, r, m) { S.torus(x, y, z, r, 0.022, m, { rx: Math.PI / 2 }); },
@@ -1218,13 +1227,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
         }
       },
       grate(x, y, z, w, d) { // furnace vent: dark frame with glowing slats
-        S.box(x, y, z, w, 0.03, d, M.black, { b: 0 }); const n = Math.max(2, Math.round(d / 0.07));
+        S.box(x, y, z, w, 0.03, d, M.black, { b: 0 }); const n = Math.max(2, Math.round(d / 0.11));
         for (let i = 0; i < n; i++) S.box(x, y + 0.025, z - d / 2 + (i + 0.5) * d / n, w - 0.05, 0.012, d / n * 0.5, M.orange, { b: 0 });
       },
       flare(x, y, z, h) { S.rod([x, y, z], [x, y + h, z], 0.022, M.ironD, { seg: 5 }); S.cone(x, y + h, z, 0.05, 0.15, M.orange, { seg: 5 }); },
       plaque(x, y, z, s) { // small iron skull plate facing +z
         S.box(x, y, z, s * 1.7, s * 1.5, 0.025, M.ironD, { b: 0.006 }); S.box(x, y + s * 0.34, z + 0.018, s * 1.15, s * 0.8, 0.02, EBONE, { b: 0.005 }); S.box(x, y + s * 0.1, z + 0.018, s * 0.6, s * 0.35, 0.02, EBONE, { b: 0 });
-        for (const q of [-1, 1]) { S.box(x + q * s * 0.3, y + s * 0.42, z + 0.03, s * 0.28, s * 0.2, 0.012, M.black, { b: 0 }); S.box(x + q * s * 0.3, y + s * 0.42, z + 0.038, s * 0.16, s * 0.1, 0.01, M.orange, { b: 0 }); S.cone(x + q * s * 0.95, y + s * 0.6, z + 0.01, s * 0.1, s * 0.5, M.metal, { rz: -q * 1.15, seg: 4 }); }
+        for (const q of [-1, 1]) { S.box(x + q * s * 0.3, y + s * 0.42, z + 0.03, s * 0.28, s * 0.2, 0.012, M.black, { b: 0 }); S.cone(x + q * s * 0.95, y + s * 0.6, z + 0.01, s * 0.1, s * 0.5, M.metal, { rz: -q * 1.15, seg: 4 }); }
       },
       emblem(x, y, z, r) { // horned bone skull on an iron plate, laid flat on a roof, jaw toward +z
         const P = (pts) => pts.map((p) => [x + p[0] * r, z + p[1] * r]);
@@ -1299,7 +1308,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       K.pipe([0.35, 0.55, -0.5], [0.55, 0.55, -0.5], 0.1, M.copper);
       K.door(-0.55, 0.23, 0.6, 0.4, M.orange); S.box(0.05, 0.86, 0.23, 0.6, 0.08, 0.04, M.team);
       S.box(0.35, 0.08, 0.82, 1.7, 0.035, 0.98, M.ironD); K.hazard(0.35, 0.12, 1.3, 1.7);
-      for (let i = 0; i < 16; i++) S.ico(0.3 + hash(i, 71) * 1.0, 0.13 + hash(i, 72) * 0.06, 0.56 + hash(i, 73) * 0.55, 0.07 + hash(i, 74) * 0.05, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
+      for (let i = 0; i < 9; i++) S.ico(0.3 + hash(i, 71) * 1.0, 0.13 + hash(i, 72) * 0.06, 0.56 + hash(i, 73) * 0.55, 0.07 + hash(i, 74) * 0.05, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
       K.barrels(-1.2, 0.8, 5);
     },
     m_barracks(a, S, K) {
@@ -1560,11 +1569,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
   // ---------------------------------------------------------------- Iron Dominion fortress buildings (brutal industrial redesign)
   // Smokestack, plume and glow anchors used by buildingFx() are kept in place.
   const eHedge = (S, x, z, s) => { S.rod([x - s, 0.05, z - s], [x + s, 0.05 + s * 2, z + s], 0.016, M.rust, { seg: 4 }); S.rod([x - s, 0.05, z + s], [x + s, 0.05 + s * 2, z - s], 0.016, M.rust, { seg: 4 }); S.rod([x - s, 0.05 + s, z], [x + s, 0.05 + s, z], 0.016, M.ironD, { seg: 4 }); };
-  const eBrazier = (S, x, y, z, h) => { S.rod([x, y, z], [x, y + h, z], 0.018, M.ironD, { seg: 4 }); S.cyl(x, y + h, z, 0.07, 0.05, M.gun, { r2: 0.045, seg: 6 }); S.ball(x, y + h + 0.05, z, 0.05, M.orange, { seg: 6, rows: 4, half: true }); };
-  const eSkullStake = (S, x, z, h) => { S.rod([x, 0.06, z], [x, 0.06 + h, z], 0.014, M.ironD, { seg: 4 }); S.ball(x, 0.06 + h + 0.03, z, 0.034, EBONE, { seg: 6, rows: 4, sy: 1.1 }); S.box(x, 0.06 + h + 0.005, z + 0.025, 0.045, 0.012, 0.012, M.black, { b: 0 }); };
-  const eDrums = (S, x, z, n) => { for (let i = 0; i < n; i++) { const bx = x + (i % 3) * 0.15, bz = z + ((i / 3) | 0) * 0.15; S.cyl(bx, 0.08, bz, 0.062, 0.17, i & 1 ? M.rust : M.ironD, { seg: 8 }); S.cyl(bx, 0.15, bz, 0.067, 0.02, M.gun, { seg: 8 }); } };
-  const eHeap = (S, x, z, r, n, seed) => { for (let i = 0; i < n; i++) S.ico(x + (hash(i, seed, 1) - 0.5) * r * 1.6, 0.07 + hash(i, seed, 2) * r * 0.5, z + (hash(i, seed, 3) - 0.5) * r * 1.6, r * (0.35 + hash(i, seed, 4) * 0.4), i % 3 === 0 ? M.rust : i % 3 === 1 ? M.ironD : ECOAL, { rx: i, ry: i * 2, sy: 0.7 }); };
-  const eBanner = (S, x, y, z, w, h) => { S.box(x, y, z, w, h, 0.012, EBAN, { b: 0 }); S.box(x, y + h - 0.025, z + 0.004, w + 0.03, 0.03, 0.02, M.ironD, { b: 0 }); for (let i = 0; i < 3; i++) S.cone(x - w / 2 + (i + 0.5) * w / 3, y - 0.07, z, w * 0.14, 0.09, EBAN, { rx: Math.PI, seg: 3 }); S.box(x, y + h * 0.45, z + 0.008, w * 0.3, h * 0.22, 0.006, EBONE, { b: 0 }); };
+  const eBrazier = (S, x, y, z, h) => { S.rod([x, y, z], [x, y + h, z], 0.018, M.ironD, { seg: 4 }); S.cyl(x, y + h, z, 0.07, 0.05, M.gun, { r2: 0.045, seg: 5 }); S.cone(x, y + h + 0.05, z, 0.05, 0.06, M.orange, { seg: 5 }); };
+  const eSkullStake = (S, x, z, h) => { S.rod([x, 0.06, z], [x, 0.06 + h, z], 0.014, M.ironD, { seg: 4 }); S.ball(x, 0.06 + h + 0.03, z, 0.034, EBONE, { seg: 5, rows: 3, sy: 1.1 }); S.box(x, 0.06 + h + 0.005, z + 0.025, 0.045, 0.012, 0.012, M.black, { b: 0 }); };
+  const eDrums = (S, x, z, n) => { for (let i = 0; i < n; i++) { const bx = x + (i % 3) * 0.15, bz = z + ((i / 3) | 0) * 0.15; S.cyl(bx, 0.08, bz, 0.062, 0.17, i & 1 ? M.rust : M.ironD, { seg: 6 }); } };
+  const eHeap = (S, x, z, r, n, seed) => { n = Math.max(2, n - 1); for (let i = 0; i < n; i++) S.ico(x + (hash(i, seed, 1) - 0.5) * r * 1.6, 0.07 + hash(i, seed, 2) * r * 0.5, z + (hash(i, seed, 3) - 0.5) * r * 1.6, r * (0.35 + hash(i, seed, 4) * 0.4), i % 3 === 0 ? M.rust : i % 3 === 1 ? M.ironD : ECOAL, { rx: i, ry: i * 2, sy: 0.7 }); };
+  const eBanner = (S, x, y, z, w, h) => { S.box(x, y, z, w, h, 0.012, EBAN, { b: 0 }); S.box(x, y + h - 0.025, z + 0.004, w + 0.03, 0.03, 0.02, M.ironD, { b: 0 }); for (let i = 0; i < 2; i++) S.cone(x - w / 4 + i * w / 2, y - 0.07, z, w * 0.2, 0.09, EBAN, { rx: Math.PI, seg: 3 }); S.box(x, y + h * 0.45, z + 0.008, w * 0.3, h * 0.22, 0.006, EBONE, { b: 0 }); };
   const eCrenel = (S, x, y, z, r, n, m) => { for (let i = 0; i < n; i++) { const an = i * TAU / n; S.box(x + Math.cos(an) * r, y, z + Math.sin(an) * r, 0.09, 0.1, 0.07, m, { b: 0, ry: -an }); } };
 
   Object.assign(BUILD, {
@@ -1572,21 +1581,20 @@ var MC = globalThis.MC || (globalThis.MC = {});
       K.block(0, 0.1, 2.55, 0.65, 2.15, M.iron);
       for (const x of [-0.98, 0.98]) { // flanking keeps with crenellated crowns and braziers
         S.box(x, 0.75, -0.6, 0.62, 0.66, 0.64, M.ironD, { b: 0.03 }); S.box(x, 1.41, -0.6, 0.78, 0.07, 0.8, M.rust, { b: 0 });
-        for (let i = 0; i < 4; i++) for (const s of [-1, 1]) S.box(x - 0.3 + i * 0.2, 1.48, -0.6 + s * 0.37, 0.11, 0.12, 0.06, M.ironD, { b: 0 });
-        for (const s of [-1, 1]) for (const z of [-0.72, -0.48]) S.box(x + s * 0.37, 1.48, z, 0.06, 0.12, 0.11, M.ironD, { b: 0 });
+        for (let i = 0; i < 3; i++) for (const s of [-1, 1]) S.box(x - 0.3 + i * 0.3, 1.48, -0.6 + s * 0.37, 0.14, 0.12, 0.06, M.ironD, { b: 0 });
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) S.cone(x + sx * 0.3, 1.48, -0.6 + sz * 0.3, 0.045, 0.3, M.metal, { seg: 4 });
-        eBrazier(S, x, 1.48, -0.6, 0.18); K.windows(x, 1.0, -0.28, 2, 0.18, M.orange, 0.07, 0.1); S.box(x, 1.2, -0.275, 0.4, 0.02, 0.02, M.rust, { b: 0 });
+        K.windows(x, 1.0, -0.28, 2, 0.18, M.orange, 0.07, 0.1); S.box(x, 1.2, -0.275, 0.4, 0.02, 0.02, M.rust, { b: 0 });
       }
       S.box(0, 0.8, -0.3, 1.0, 0.63, 0.9, M.rust, { b: 0.08 }); S.box(0, 1.43, -0.3, 1.1, 0.06, 1.0, M.ironD, { b: 0 }); K.roof(0, 1.49, -0.3, 1.0, 0.9);
       S.box(0, 1.49, -0.55, 0.72, 0.34, 0.4, M.ironD, { b: 0.04 }); S.box(0, 1.83, -0.55, 0.82, 0.05, 0.5, M.rust, { b: 0 }); K.windows(0, 1.62, -0.345, 3, 0.2, M.orange, 0.08, 0.1);
       for (const x of [-0.3, 0, 0.3]) S.cone(x, 1.88, -0.78, 0.04, 0.22, M.metal, { seg: 4 });
-      K.emblem(0, 1.49, -0.08, 0.2); K.windows(0, 1.0, 0.17, 4, 0.2, M.orange, 0.08, 0.12);
+      K.emblem(0, 1.49, -0.08, 0.2); K.windows(0, 1.0, 0.17, 3, 0.28, M.orange, 0.1, 0.12);
       K.grate(0.45, 0.85, 0.62, 0.5, 0.36); K.grate(-0.35, 0.85, 0.62, 0.4, 0.36);
       K.door(0, 1.18, 0.7, 0.42, M.orange);
       for (const s of [-1, 1]) eBanner(S, s * 0.66, 0.28, 1.2, 0.2, 0.4);
       K.stack(-1.05, 0.55, 0.19, 1.14, M.ironD, 0.86); K.stack(1.08, 0.5, 0.14, 0.85, M.rust, 0.86);
       K.mast(0.52, 1.49, -0.52, 0.8); K.flag(0.98, 1.48, -0.6, 0.5); K.flag(-0.98, 1.48, -0.6, 0.5);
-      eHeap(S, -1.2, 1.05, 0.2, 4, 3); eDrums(S, 1.0, 1.05, 3);
+      eHeap(S, -1.2, 1.05, 0.2, 3, 3); eDrums(S, 1.0, 1.05, 2);
     },
     e_power(a, S, K) { // Furnace Dynamo
       K.block(-0.05, 0.3, 1.5, 0.45, 0.95, M.ironD);
@@ -1602,14 +1610,14 @@ var MC = globalThis.MC || (globalThis.MC = {});
       K.block(-0.45, -0.45, 1.7, 0.75, 1.35, M.rust);
       K.teeth(-0.45, 0.95, -0.45, 3, 0.52, 0.34, 1.2, M.ironD);
       K.stack(-1.15, -1.0, 0.16, 1.7, M.ironD); K.stack(-0.7, -1.12, 0.12, 1.35, M.ironD);
-      S.cyl(0.9, 0.08, -0.55, 0.46, 0.62, M.ironD, { seg: 14 }); for (const y of [0.22, 0.52]) S.cyl(0.9, y, -0.55, 0.485, 0.045, M.rust, { seg: 14 });
-      S.cyl(0.9, 0.7, -0.55, 0.4, 0.015, M.orange, { seg: 14 }); for (let i = 0; i < 12; i++) { const an = i * TAU / 12; S.box(0.9 + Math.cos(an) * 0.45, 0.7, -0.55 + Math.sin(an) * 0.45, 0.07, 0.12, 0.17, M.gun, { b: 0, ry: -an }); }
+      S.cyl(0.9, 0.08, -0.55, 0.46, 0.62, M.ironD, { seg: 12 }); S.cyl(0.9, 0.37, -0.55, 0.485, 0.045, M.rust, { seg: 12 });
+      S.cyl(0.9, 0.7, -0.55, 0.4, 0.015, M.orange, { seg: 12 }); for (let i = 0; i < 8; i++) { const an = i * TAU / 8; S.box(0.9 + Math.cos(an) * 0.45, 0.7, -0.55 + Math.sin(an) * 0.45, 0.07, 0.12, 0.17, M.gun, { b: 0, ry: -an }); }
       for (let i = 0; i < 6; i++) { const an = i * TAU / 6 + 0.3; S.rod([0.9 + Math.cos(an) * 0.47, 0.12, -0.55 + Math.sin(an) * 0.47], [0.9 + Math.cos(an) * 0.47, 0.64, -0.55 + Math.sin(an) * 0.47], 0.012, M.orange, { seg: 3 }); }
       S.rod([1.38, 0.08, -1.02], [1.38, 1.5, -1.02], 0.06, M.ironD); S.rod([1.38, 1.45, -1.02], [0.9, 1.45, -0.55], 0.05, M.ironD); S.rod([0.9, 1.45, -0.55], [0.9, 1.0, -0.55], 0.01, M.gun); S.box(0.9, 0.88, -0.55, 0.16, 0.14, 0.12, M.rust, { b: 0.02 }); S.cone(0.9, 0.78, -0.55, 0.04, 0.1, M.metal, { rx: Math.PI, seg: 4 });
       S.box(0.66, 0.3, 0.2, 0.22, 0.035, 0.85, M.gun, { rx: -0.42, b: 0 }); for (const s of [-1, 1]) S.box(0.66 + s * 0.12, 0.3, 0.2, 0.025, 0.07, 0.85, M.ironD, { rx: -0.42, b: 0 });
       K.door(-0.55, 0.23, 0.6, 0.4, M.orange); K.emblem(-0.55, 0.095, 0.58, 0.2);
       S.box(0.35, 0.08, 0.82, 1.7, 0.035, 0.98, M.ironD, { b: 0 });
-      for (let i = 0; i < 16; i++) S.ico(0.3 + hash(i, 71) * 1.0, 0.13 + hash(i, 72) * 0.06, 0.56 + hash(i, 73) * 0.55, 0.07 + hash(i, 74) * 0.05, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
+      for (let i = 0; i < 9; i++) S.ico(0.3 + hash(i, 71) * 1.0, 0.13 + hash(i, 72) * 0.06, 0.56 + hash(i, 73) * 0.55, 0.07 + hash(i, 74) * 0.05, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
       eDrums(S, -1.2, 0.8, 5);
     },
     e_barracks(a, S, K) { // Draft Hall
@@ -1637,8 +1645,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
       // gantry crane over the bay door with a hanging engine block
       for (const s of [-1, 1]) S.rod([s * 0.8, 0.08, 1.05], [s * 0.8, 1.35, 1.05], 0.055, M.ironD, { seg: 6 });
       S.box(0, 1.32, 1.05, 1.75, 0.09, 0.14, M.rust, { b: 0 }); S.box(0.2, 1.22, 1.05, 0.22, 0.1, 0.2, M.gun); S.rod([0.2, 1.22, 1.05], [0.2, 0.9, 1.05], 0.01, M.gun); S.rod([0.12, 0.9, 1.05], [0.28, 0.9, 1.05], 0.02, M.metal); S.box(0.2, 0.74, 1.05, 0.18, 0.16, 0.16, M.ironD, { b: 0.02 });
-      const D = a.part('spin', [1.08, 0.95, 0.58], { speed: 1.2 }); D.cyl(0, 0, 0, 0.15, 0.04, M.gun, { seg: 10 }); for (let i = 0; i < 8; i++) D.box(Math.cos(i * TAU / 8) * 0.17, 0.0, Math.sin(i * TAU / 8) * 0.17, 0.07, 0.04, 0.05, M.gun, { b: 0, ry: -i * TAU / 8 }); D.cyl(0, 0.04, 0, 0.045, 0.03, M.orange, { seg: 6 });
-      S.box(0, 0.085, 1.0, 1.4, 0.02, 0.8, M.ironD, { b: 0 }); K.emblem(0, 0.105, 0.84, 0.3); eDrums(S, -1.3, 0.9, 6); eHeap(S, 1.2, 1.2, 0.2, 5, 11);
+      const D = a.part('spin', [1.08, 0.95, 0.58], { speed: 1.2 }); D.cyl(0, 0, 0, 0.15, 0.04, M.gun, { seg: 10 }); for (let i = 0; i < 4; i++) D.box(Math.cos(i * TAU / 4) * 0.17, 0.0, Math.sin(i * TAU / 8) * 0.17, 0.07, 0.04, 0.05, M.gun, { b: 0, ry: -i * TAU / 4 }); D.cyl(0, 0.04, 0, 0.045, 0.03, M.orange, { seg: 6 });
+      S.box(0, 0.085, 1.0, 1.4, 0.02, 0.8, M.ironD, { b: 0 }); K.emblem(0, 0.105, 0.84, 0.3); eDrums(S, -1.3, 0.9, 4); eHeap(S, 1.2, 1.2, 0.2, 5, 11);
     },
     e_radar(a, S, K) { // Signal Bunker
       K.block(0, 0.1, 1.55, 0.45, 1.35, M.iron);
@@ -1654,10 +1662,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
     e_tech(a, S, K) { // War Research Bureau
       K.block(0, 0, 2.68, 0.55, 1.65, M.iron);
       S.box(-0.7, 0.73, -0.2, 0.95, 0.5, 0.85, M.ironD, { b: 0.06 }); S.box(-0.7, 1.23, -0.2, 1.05, 0.06, 0.95, M.rust, { b: 0 });
-      S.cyl(-0.7, 1.29, -0.2, 0.05, 0.78, M.gun, { seg: 8 }); for (let i = 0; i < 4; i++) S.cyl(-0.7, 1.4 + i * 0.16, -0.2, 0.2 - i * 0.04, 0.035, M.copper, { seg: 10 });
-      S.ball(-0.7, 2.14, -0.2, 0.11, M.cyan, { seg: 10, rows: 8 });
+      S.cyl(-0.7, 1.29, -0.2, 0.05, 0.78, M.gun, { seg: 8 }); for (let i = 0; i < 4; i += 2) S.cyl(-0.7, 1.4 + i * 0.16, -0.2, 0.2 - i * 0.04, 0.05, M.copper, { seg: 8 });
+      S.ball(-0.7, 2.14, -0.2, 0.11, M.cyan, { seg: 8, rows: 6 });
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) { S.rod([-0.7 + sx * 0.42, 1.29, -0.2 + sz * 0.36], [-0.7 + sx * 0.07, 2.0, -0.2 + sz * 0.06], 0.014, M.ironD, { seg: 4 }); S.cone(-0.7 + sx * 0.42, 1.29, -0.2 + sz * 0.36, 0.035, 0.18, M.metal, { seg: 4 }); }
-      for (const x of [0.45, 1.0]) { S.cyl(x, 0.73, -0.3, 0.24, 0.6, M.olive, { seg: 10 }); S.cyl(x, 1.33, -0.3, 0.2, 0.02, M.green, { seg: 10 }); for (const y of [0.85, 1.2]) S.cyl(x, y, -0.3, 0.26, 0.04, M.gun, { seg: 10 }); for (let i = 0; i < 6; i++) { const an = i * TAU / 6; S.rod([x + Math.cos(an) * 0.24, 0.8, -0.3 + Math.sin(an) * 0.24], [x + Math.cos(an) * 0.24, 1.36, -0.3 + Math.sin(an) * 0.24], 0.01, M.ironD, { seg: 3 }); } }
+      for (const x of [0.45, 1.0]) { S.cyl(x, 0.73, -0.3, 0.24, 0.6, M.olive, { seg: 8 }); S.cyl(x, 1.33, -0.3, 0.2, 0.02, M.green, { seg: 8 }); S.cyl(x, 1.0, -0.3, 0.26, 0.04, M.gun, { seg: 8 }); for (let i = 0; i < 4; i++) { const an = i * TAU / 4; S.rod([x + Math.cos(an) * 0.24, 0.8, -0.3 + Math.sin(an) * 0.24], [x + Math.cos(an) * 0.24, 1.36, -0.3 + Math.sin(an) * 0.24], 0.01, M.ironD, { seg: 3 }); } }
       K.pipe([0.45, 0.98, -0.05], [1.0, 0.98, -0.05], 0.05, M.copper); K.pipe([-0.2, 0.85, -0.2], [0.45, 0.85, -0.3], 0.06);
       K.door(0.15, 0.83, 0.4, 0.34, M.orange); K.windows(-0.85, 0.32, 0.83, 3, 0.18, M.orange); K.windows(0.95, 0.32, 0.83, 3, 0.18, M.orange);
       K.emblem(0.75, 0.725, 0.4, 0.2); eDrums(S, 1.55, 0.0, 3); for (const x of [-1.35, 1.35]) eSkullStake(S, x, 0.9, 0.34);
@@ -1726,17 +1734,17 @@ var MC = globalThis.MC || (globalThis.MC = {});
     e_reactor(a, S, K) { // Hellcore Reactor
       K.block(0, 0.1, 2.5, 0.25, 2.3, M.iron);
       for (const x of [-0.75, 0.75]) {
-        S.cyl(x, 0.45, -0.55, 0.62, 0.6, M.ironD, { r2: 0.45, seg: 14 }); S.cyl(x, 1.05, -0.55, 0.45, 0.58, M.ironD, { r2: 0.52, seg: 14 });
-        for (const y of [0.6, 1.0, 1.4]) S.cyl(x, y, -0.55, 0.56 - (y - 0.6) * 0.1, 0.04, M.rust, { seg: 14 });
-        for (let i = 0; i < 7; i++) { const an = i * TAU / 7; S.rod([x + Math.cos(an) * 0.6, 0.55, -0.55 + Math.sin(an) * 0.6], [x + Math.cos(an) * 0.47, 1.05, -0.55 + Math.sin(an) * 0.47], 0.014, M.orange, { seg: 3 }); S.rod([x + Math.cos(an) * 0.47, 1.05, -0.55 + Math.sin(an) * 0.47], [x + Math.cos(an) * 0.5, 1.6, -0.55 + Math.sin(an) * 0.5], 0.014, M.orange, { seg: 3 }); }
-        S.cyl(x, 1.63, -0.55, 0.55, 0.06, M.gun, { seg: 14 }); S.cyl(x, 1.69, -0.55, 0.46, 0.01, M.black, { seg: 14 }); S.cyl(x, 1.7, -0.55, 0.3, 0.01, M.orange, { seg: 12 }); S.cyl(x, 1.705, -0.55, 0.2, 0.01, M.warm, { seg: 10 });
-        for (let i = 0; i < 8; i++) { const an = i * TAU / 8; S.cone(x + Math.cos(an) * 0.54, 1.67, -0.55 + Math.sin(an) * 0.54, 0.03, 0.18, M.metal, { seg: 4 }); }
+        S.cyl(x, 0.45, -0.55, 0.62, 0.6, M.ironD, { r2: 0.45, seg: 10 }); S.cyl(x, 1.05, -0.55, 0.45, 0.58, M.ironD, { r2: 0.52, seg: 10 });
+        for (const y of [0.65, 1.3]) S.cyl(x, y, -0.55, 0.56 - (y - 0.6) * 0.1, 0.04, M.rust, { seg: 10 });
+        for (let i = 0; i < 5; i++) { const an = i * TAU / 5; S.rod([x + Math.cos(an) * 0.6, 0.55, -0.55 + Math.sin(an) * 0.6], [x + Math.cos(an) * 0.47, 1.05, -0.55 + Math.sin(an) * 0.47], 0.014, M.orange, { seg: 3 }); S.rod([x + Math.cos(an) * 0.47, 1.05, -0.55 + Math.sin(an) * 0.47], [x + Math.cos(an) * 0.5, 1.6, -0.55 + Math.sin(an) * 0.5], 0.014, M.orange, { seg: 3 }); }
+        S.cyl(x, 1.63, -0.55, 0.55, 0.06, M.gun, { seg: 10 }); S.cyl(x, 1.69, -0.55, 0.36, 0.015, M.orange, { seg: 10 });
+        for (let i = 0; i < 6; i++) { const an = i * TAU / 6; S.cone(x + Math.cos(an) * 0.54, 1.67, -0.55 + Math.sin(an) * 0.54, 0.03, 0.18, M.metal, { seg: 4 }); }
       }
       S.box(0, 0.45, 0.45, 1.3, 0.5, 0.9, M.ironD, { b: 0.08 }); S.ball(0, 0.95, 0.45, 0.45, M.rust, { half: true, sy: 0.9, seg: 14, rows: 6 });
       for (let i = 0; i < 6; i++) { const th = i * Math.PI / 3; S.rod([Math.cos(th) * 0.45, 0.95, 0.45 + Math.sin(th) * 0.45], [0, 1.35, 0.45], 0.014, M.ironD, { seg: 4 }); }
       S.ball(0, 1.1, 0.84, 0.11, M.green, { sz: 0.35, seg: 8, rows: 6 }); K.windows(0, 0.55, 0.91, 4, 0.26, M.green, 0.16, 0.1);
       K.pipe([-0.6, 0.65, 0.45], [-0.95, 0.5, -0.05], 0.08, M.copper); K.pipe([0.6, 0.65, 0.45], [0.95, 0.5, -0.05], 0.08, M.copper);
-      eDrums(S, -1.2, 0.8, 5); eDrums(S, 0.85, 0.8, 5); K.emblem(0, 0.09, 1.2, 0.17);
+      eDrums(S, -1.2, 0.8, 3); eDrums(S, 0.85, 0.8, 3); K.emblem(0, 0.09, 1.2, 0.17);
     },
     e_vats(a, S, K) { // Replication Vats
       K.block(0, 0, 1.6, 0.28, 2.6, M.ironD);
@@ -1751,14 +1759,14 @@ var MC = globalThis.MC || (globalThis.MC = {});
     e_super_shield(a, S, K) { // Ironhide Projector
       K.block(0, 0, 2.6, 0.32, 2.5, M.iron);
       for (const [x, z] of [[-1.0, -0.95], [1.0, -0.95], [-1.0, 0.95], [1.0, 0.95]]) {
-        S.box(x, 0.4, z, 0.4, 0.45, 0.4, M.rust, { b: 0.07 }); S.cone(x, 0.85, z, 0.16, 0.75, M.ironD, { seg: 6 }); S.ball(x, 1.55, z, 0.07, M.orange, { seg: 6, rows: 4 }); S.cyl(x, 1.0, z, 0.17, 0.04, M.gun, { seg: 6 });
+        S.box(x, 0.4, z, 0.4, 0.45, 0.4, M.rust, { b: 0.07 }); S.cone(x, 0.85, z, 0.16, 0.75, M.ironD, { seg: 6 }); S.ball(x, 1.55, z, 0.07, M.orange, { seg: 5, rows: 3 }); S.cyl(x, 1.0, z, 0.17, 0.04, M.gun, { seg: 5 });
         S.rod([x, 1.3, z], [x * 0.35, 1.0, z * 0.35], 0.009, M.gun, { seg: 3 });
       }
       S.cyl(0, 0.4, 0, 0.8, 0.3, M.ironD, { seg: 24 });
       const dm = mat('#5a3a1e', 0.4, 0.85, 0.1, 0, 4);
-      S.ball(0, 0.7, 0, 0.7, dm, { half: true, sy: 1.15, seg: 22, rows: 10 });
-      for (let i = 0; i < 8; i++) { const th = i * Math.PI / 4; let p = [Math.cos(th) * 0.72, 0.7, Math.sin(th) * 0.72]; for (let j = 1; j <= 3; j++) { const ph = j * Math.PI / 6, q = [Math.cos(th) * 0.72 * Math.cos(ph), 0.7 + 0.82 * Math.sin(ph), Math.sin(th) * 0.72 * Math.cos(ph)]; S.rod(p, q, 0.022, M.gun, { seg: 4 }); p = q; } }
-      S.cyl(0, 1.12, 0, 0.62, 0.04, M.gun, { seg: 20, r2: 0.62 }); S.ball(0, 1.55, 0, 0.12, M.orange, { seg: 8, rows: 6 });
+      S.ball(0, 0.7, 0, 0.7, dm, { half: true, sy: 1.15, seg: 16, rows: 8 });
+      for (let i = 0; i < 6; i++) { const th = i * Math.PI / 3; let p = [Math.cos(th) * 0.72, 0.7, Math.sin(th) * 0.72]; for (let j = 1; j <= 2; j++) { const ph = j * Math.PI / 4, q = [Math.cos(th) * 0.72 * Math.cos(ph), 0.7 + 0.82 * Math.sin(ph), Math.sin(th) * 0.72 * Math.cos(ph)]; S.rod(p, q, 0.022, M.gun, { seg: 4 }); p = q; } }
+      S.cyl(0, 1.12, 0, 0.62, 0.04, M.gun, { seg: 14, r2: 0.62 }); S.ball(0, 1.55, 0, 0.12, M.orange, { seg: 7, rows: 5 });
       K.door(0, 1.26, 0.45, 0.2, M.orange); K.emblem(0, 0.52, 1.0, 0.2);
     },
     e_super_comet(a, S, K) { // Skyfall Silo
@@ -1920,11 +1928,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
   // Iron Dominion yard dressing: scrap heaps, hedgehog barricades, skull stakes and braziers instead of sandbags
   function emberDress(S, K, w, h) {
     const x0 = w / 2 - 0.16, z0 = h / 2 - 0.14;
-    eHeap(S, x0 - 0.3, -z0 + 0.28, 0.2, 4, w * 5 + h);
+    eHeap(S, x0 - 0.3, -z0 + 0.28, 0.2, 3, w * 5 + h);
     for (const sx of [-1, 1]) eHedge(S, sx * (x0 - 0.12), z0 - 0.02, 0.07);
     for (const sx of [-1, 1]) eBrazier(S, sx * (x0 - 0.02), 0.07, -z0 + 0.1, 0.3);
-    for (let i = 0; i < 3; i++) eSkullStake(S, -x0 * 0.45 + i * x0 * 0.45 + (i === 1 ? 0.05 : 0), z0 + 0.02, 0.26 + (i & 1) * 0.1);
-    for (let i = 0; i < 6; i++) S.box((hash(i, w, 20) - 0.5) * (w - 0.3), 0.08, (hash(i, h, 40) < 0.5 ? -1 : 1) * (z0 - hash(i, 3, 60) * 0.1), 0.02 + hash(i, 1, 80) * 0.05, 0.015 + hash(i, 2, 90) * 0.03, 0.02 + hash(i, 5, 100) * 0.05, i & 1 ? M.concD : M.rust, { ry: i, b: 0 });
+    for (let i = 0; i < 3; i += 2) eSkullStake(S, -x0 * 0.45 + i * x0 * 0.45, z0 + 0.02, 0.26 + (i & 1) * 0.1);
+    for (let i = 0; i < 3; i++) S.box((hash(i, w, 20) - 0.5) * (w - 0.3), 0.08, (hash(i, h, 40) < 0.5 ? -1 : 1) * (z0 - hash(i, 3, 60) * 0.1), 0.02 + hash(i, 1, 80) * 0.05, 0.015 + hash(i, 2, 90) * 0.03, 0.02 + hash(i, 5, 100) * 0.05, i & 1 ? M.concD : M.rust, { ry: i, b: 0 });
   }
 
   // ---------------------------------------------------------------- faction styling
