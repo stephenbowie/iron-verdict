@@ -4,6 +4,20 @@ var MC = globalThis.MC || (globalThis.MC = {});
   const canvas = document.getElementById('game');
   const renderer = MC.Renderer.create(canvas);
   let session = null;
+
+  // Anonymous usage counter: sends only the word visit, solo or online. No ID, no IP, nothing stored about the player.
+  function ping(kind) {
+    const c = MC.CONFIG || {};
+    if (!c.supabaseUrl || !c.supabaseKey) return;
+    try {
+      fetch(c.supabaseUrl + '/rest/v1/rpc/log_play', {
+        method: 'POST', keepalive: true,
+        headers: { apikey: c.supabaseKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_kind: kind }),
+      }).catch(() => {});
+    } catch (e) { /* counting must never break the game */ }
+  }
+  try { if (!sessionStorage.getItem('mc-visit')) { sessionStorage.setItem('mc-visit', '1'); ping('visit'); } } catch (e) { ping('visit'); }
   const sizes = { small: 64, medium: 96, large: 128 };
 
   function end() {
@@ -25,6 +39,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     const map = MC.createMap({ width: size, height: size, players: players.length, seed: cfg.seed, theme: cfg.theme });
     const game = MC.createGame({ map, players, options: { superweapons: cfg.superweapons, crates: cfg.crates, shroud: true } });
     game.net = net || null;
+    if (!net) ping('solo'); else if (localId === 0) ping('online');
     const ais = game.players.filter((p) => p.isAI).map((p) => MC.AI.create(game, p.id, p.difficulty));
     const ui = MC.UI.create(game, renderer, localId);
     session = MC.session = { game, ais, ui, net, localId, acc: 0, stalled: 0 };

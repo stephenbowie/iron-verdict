@@ -57,3 +57,37 @@ end $$;
 revoke execute on function public.require_admin() from public, anon, authenticated;
 revoke execute on function public.admin_players(), public.admin_action(uuid, text) from public, anon;
 grant execute on function public.admin_players(), public.admin_action(uuid, text) to authenticated;
+
+-- Anonymous usage counter. Anyone may add a row through log_play; only admins can read the totals.
+create table if not exists public.plays (
+  id bigint generated always as identity primary key,
+  kind text not null check (kind in ('visit', 'solo', 'online')),
+  created_at timestamptz not null default now()
+);
+create index if not exists plays_created on public.plays (created_at);
+alter table public.plays enable row level security;   -- no policies: nobody reads it directly
+revoke all on public.plays from anon, authenticated;
+
+create or replace function public.log_play(p_kind text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if p_kind in ('visit', 'solo', 'online') then insert into plays (kind) values (p_kind); end if;
+end $$;
+revoke execute on function public.log_play(text) from public;
+grant execute on function public.log_play(text) to anon, authenticated;
+
+-- Rolling 24 hours, 7 days and 30 days: visits and games started (solo + online).
+drop function if exists public.admin_game_counts();
+create or replace function public.admin_game_counts()
+returns table (period text, visits bigint, games bigint)
+language plpgsql security definer set search_path = public as $$
+begin
+  perform require_admin();
+  return query
+    select p.label, count(*) filter (where k.kind = 'visit'), count(*) filter (where k.kind <> 'visit')
+    from (values ('day', interval '1 day'), ('week', interval '7 days'), ('month', interval '30 days')) as p(label, span)
+    left join plays k on k.created_at > now() - p.span
+    group by p.label;
+end $$;
+revoke execute on function public.admin_game_counts() from public, anon;
+grant execute on function public.admin_game_counts() to authenticated;

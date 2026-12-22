@@ -89,10 +89,12 @@
     .top-actions button { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; font-size: 11px; }
 
     .cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin: 16px 0; }
+    .cards3 { grid-template-columns: repeat(3, 1fr); margin-top: 0; }
     .card { --tone: var(--amber); position: relative; overflow: hidden; padding: 14px 16px 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; box-shadow: var(--shadow), var(--edge); }
     .card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--tone); box-shadow: 0 0 12px var(--tone); }
     .card .glyph { position: absolute; right: -8px; bottom: -10px; width: 74px; height: 74px; stroke-width: 1; color: var(--tone); opacity: .16; }
     .card span { font-size: 10.5px; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: var(--soft); }
+    .card small { display: block; margin-top: 2px; font-size: 12px; letter-spacing: .08em; color: var(--soft); }
     .card strong { display: block; margin-top: 4px; font: 400 38px/1.1 var(--heavy); letter-spacing: .04em; color: var(--tone); font-variant-numeric: tabular-nums; }
 
     .roster { padding: 16px 16px 8px; }
@@ -254,6 +256,12 @@
       <div class="card" style="--tone: var(--cyan)"><span>New this week</span><strong id="s-new">0</strong><svg class="glyph"><use href="#i-new"/></svg></div>
       <div class="card" style="--tone: #ff5438"><span>Blocked</span><strong id="s-blocked">0</strong><svg class="glyph"><use href="#i-block"/></svg></div>
       <div class="card" style="--tone: var(--ink)"><span>Active this week</span><strong id="s-active">0</strong><svg class="glyph"><use href="#i-games"/></svg></div>
+    </section>
+
+    <section class="cards cards3" aria-label="Games played">
+      <div class="card" style="--tone: var(--amber)"><span>Games today</span><strong id="g-day">0</strong><small id="v-day">0 visits</small><svg class="glyph"><use href="#i-games"/></svg></div>
+      <div class="card" style="--tone: var(--cyan)"><span>Games this week</span><strong id="g-week">0</strong><small id="v-week">0 visits</small><svg class="glyph"><use href="#i-games"/></svg></div>
+      <div class="card" style="--tone: var(--green)"><span>Games this month</span><strong id="g-month">0</strong><small id="v-month">0 visits</small><svg class="glyph"><use href="#i-games"/></svg></div>
     </section>
 
     <section class="roster frame">
@@ -508,6 +516,11 @@
         }
         view(true);
         players = data;
+        const { data: g } = await db.rpc('admin_game_counts');
+        for (const r of g || []) {
+          $('g-' + r.period).textContent = r.games;
+          $('v-' + r.period).textContent = r.visits + (r.visits == 1 ? ' visit' : ' visits');
+        }
         say('');
         draw();
       }
