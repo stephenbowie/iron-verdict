@@ -113,8 +113,9 @@ var MC = globalThis.MC || (globalThis.MC = {});
     // chamfered box, y = bottom
     S.box = (x, y, z, sx, sy, sz, m, o) => {
       o = o || {};
+      if (S.lean && Math.max(sx, sy, sz) < 0.03) return S; // perf: sub-3cm studs on buildings are invisible at RTS range
       const hx = sx / 2, hy = sy / 2, hz = sz / 2;
-      const b = o.b != null ? o.b : Math.min(0.035, Math.min(sx, sy, sz) * 0.22);
+      const b = o.b != null ? o.b : Math.min(sx, sy, sz) < (S.lean ? 0.1 : 0.08) ? 0 : Math.min(0.035, Math.min(sx, sy, sz) * 0.22); // perf: no bevel on slivers
       const T = xf(x, y + hy, z, o.rx, o.ry, o.rz), an = o.anim, C = [0, 0, 0];
       const X = (i, j, k) => [i * hx, j * (hy - b), k * (hz - b)], Y = (i, j, k) => [i * (hx - b), j * hy, k * (hz - b)], Z = (i, j, k) => [i * (hx - b), j * (hy - b), k * hz];
       for (const s of [-1, 1]) {
@@ -146,14 +147,15 @@ var MC = globalThis.MC || (globalThis.MC = {});
     // cylinder. axis 'y': y is bottom. axis 'x'/'z': (x,y,z) is the centre. r2 = radius at the far end.
     S.cyl = (x, y, z, r, h, m, o) => {
       o = o || {};
-      const g = cylGeo(o.r2 == null ? r : o.r2, r, h, o.seg || 14);
+      const g = cylGeo(o.r2 == null ? r : o.r2, r, h, Math.min(o.seg || (r < 0.04 ? 6 : r < 0.09 ? 8 : r < 0.2 ? 10 : 12), r < 0.15 ? 10 : 12)); // perf: facets scale with radius
       const a = o.axis || 'y';
       G.add(g, a === 'y' ? xf(x, y + h / 2, z, o.rx, o.ry, o.rz) : a === 'x' ? xf(x, y, z, 0, 0, -Math.PI / 2) : xf(x, y, z, Math.PI / 2, 0, 0), m, o.anim);
       return S;
     };
     S.ball = (x, y, z, r, m, o) => {
       o = o || {};
-      const g = new THREE.SphereGeometry(r, o.seg || 14, o.rows || 10, 0, TAU, 0, o.half ? Math.PI / 2 : Math.PI);
+      if (S.lean && r < 0.014) return S;
+      const g = new THREE.SphereGeometry(r, Math.min(o.seg || (r < 0.04 ? 6 : r < 0.1 ? 9 : r < 0.2 ? 12 : 14), 20), Math.min(o.rows || (r < 0.04 ? 4 : r < 0.1 ? 6 : r < 0.2 ? 8 : 10), 12), 0, TAU, 0, o.half ? Math.PI / 2 : Math.PI);
       const mm = xf(x, y, z, o.rx, o.ry, o.rz); mm.scale(_v.set(o.sx || 1, o.sy || 1, o.sz || 1));
       G.add(g, mm, m, o.anim);
       return S;
@@ -177,7 +179,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
     };
     S.torus = (x, y, z, R, r, m, o) => {
       o = o || {};
-      const g = new THREE.TorusGeometry(R, r, o.seg || 8, o.n || 28, o.arc || TAU);
+      const g = new THREE.TorusGeometry(R, r, Math.min(o.seg || 8, 4), Math.min(o.n || 28, 22), o.arc || TAU);
       G.add(g, xf(x, y, z, o.rx, o.ry, o.rz), m, o.anim);
       return S;
     };
@@ -256,7 +258,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   }
   const antenna = (S, x, y, z, h) => { S.rod([x, y, z], [x - h * 0.18, y + h, z], 0.006, M.black); S.ball(x - h * 0.18, y + h, z, 0.014, M.redG, { seg: 6, rows: 4 }); };
   const hatch = (S, x, y, z, r) => { S.cyl(x, y, z, r, 0.035, M.gun, { seg: 12 }); S.box(x, y + 0.03, z, r * 1.2, 0.018, 0.025, M.metal); };
-  const rivets = (S, x0, x1, y, z, step) => { for (let x = x0; x <= x1 + 1e-6; x += step || 0.09) S.ball(x, y, z, 0.012, M.brass, { seg: 5, rows: 3 }); };
+  const rivets = (S, x0, x1, y, z, step) => { for (let x = x0; x <= x1 + 1e-6; x += step || 0.09) S.ball(x, y, z, 0.012, M.brass, { seg: 4, rows: 2 }); };
   const lights = (S, x, y, z) => { for (const s of [-1, 1]) S.box(x, y, s * z, 0.02, 0.035, 0.06, M.warm, { b: 0 }); };
   const pipes = (S, x, y, z, h) => { for (const s of [-1, 1]) { S.cyl(x, y, s * z, 0.032, h, M.ironD, { seg: 8 }); S.cyl(x, y + h, s * z, 0.04, 0.035, M.black, { seg: 8 }); } };
   const stowage = (S, x, y, z, seed) => { for (let i = 0; i < 4; i++) S.box(x + (hash(i, seed) - 0.5) * 0.14, y, z + (i - 1.5) * 0.075, 0.07 + hash(i, seed, 2) * 0.05, 0.05 + hash(i, seed, 3) * 0.04, 0.065, i & 1 ? M.olive : M.tan); };
@@ -769,8 +771,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const S = a.body, P = DM, m = mat('#4a463c', 0.62, 0.45, 0, 0, 10);
       const rib = (x) => 0.462 * Math.sqrt(Math.max(0, 1 - (x / 1.081) * (x / 1.081)));
       S.ball(0, 0.55, 0, 0.46, m, { sx: 2.35, sz: 1.05, seg: 26, rows: 16 });
-      for (const x of [-0.72, -0.48, -0.24, 0.0, 0.24, 0.48, 0.72]) S.torus(x, 0.55, 0, rib(x), 0.02, P.l, { ry: Math.PI / 2, n: 32, seg: 5 });
-      S.torus(0.3, 0.55, 0, rib(0.3), 0.042, M.team, { ry: Math.PI / 2, n: 36 });
+      for (const x of [-0.72, -0.48, -0.24, 0.0, 0.24, 0.48, 0.72]) S.torus(x, 0.55, 0, rib(x), 0.02, P.l, { ry: Math.PI / 2, n: 22, seg: 3 });
+      S.torus(0.3, 0.55, 0, rib(0.3), 0.042, M.team, { ry: Math.PI / 2, n: 24, seg: 4 });
       S.box(0, 0.99, 0, 1.4, 0.05, 0.14, P.l); rivets(S, -0.6, 0.6, 1.02, 0, 0.08);
       S.box(0.0, 0.07, 0, 1.3, 0.05, 0.1, P.l);
       S.cone(1.14, 0.55, 0, 0.12, 0.34, P.l, { axis: 'x', seg: 6 }); for (let i = 0; i < 4; i++) S.cone(1.0, 0.55 + Math.cos(i * 1.571) * 0.1, Math.sin(i * 1.571) * 0.1, 0.02, 0.26, M.metal, { axis: 'x', seg: 4 });
@@ -1068,12 +1070,16 @@ var MC = globalThis.MC || (globalThis.MC = {});
     },
   });
 
+  // Iron Dominion building materials and small helpers
+  const EBONE = mat('#8c8068', 0.85, 0.05, 0, 0, 5), EBAN = mat('#4a110d', 0.9, 0, 0, 0, 5), ECOAL = mat('#17110d', 0.95, 0.1, 0, 0, 5);
+  const eChainLinks = (S, p, q, sag, gap) => { const n = Math.max(3, Math.round(Math.hypot(q[0] - p[0], q[2] - p[2]) / (gap || 0.13))); for (let i = 1; i < n; i++) { const k = i / n; S.box(p[0] + (q[0] - p[0]) * k, p[1] - Math.sin(k * Math.PI) * sag, p[2] + (q[2] - p[2]) * k, 0.07, 0.03, 0.03, M.gun, { b: 0, ry: i & 1 ? 0 : Math.PI / 2, rx: i & 1 ? 0 : 0.5 }); } };
   // ---------------------------------------------------------------- buildings
   // Footprint centred on the origin; size in tiles.
   function kit(S) {
     const K = {
       pad(w, d, faction) {
         if (faction === 'meadow') {
+          vbPad(S, w, d); return;
           const oct = (a, b, c) => [[-a + c, -b], [a - c, -b], [a, -b + c], [a, b - c], [a - c, b], [-a + c, b], [-a, b - c], [-a, -b + c]];
           const a = w / 2 - 0.02, b = d / 2 - 0.02, c = Math.min(a, b) * 0.34;
           S.prism(oct(a, b, c), 0, 0.05, M.steelL, { tx: 0.97 }); S.prism(oct(a - 0.09, b - 0.09, c - 0.04), 0.05, 0.028, M.steelD);
@@ -1081,12 +1087,17 @@ var MC = globalThis.MC || (globalThis.MC = {});
           for (const sx of [-1, 1]) for (const sz of [-1, 1]) S.box(sx * (a - c * 0.6), 0.06, sz * (b - c * 0.6), c * 0.9, 0.018, 0.05, M.teamD, { ry: sx * sz * Math.PI / 4, b: 0 });
           return;
         }
-        if (faction === 'ember') {
-          S.box(0, 0, 0, w - 0.02, 0.06, d - 0.02, M.ironD, { b: 0.012 }); S.box(0, 0.05, 0, w - 0.2, 0.03, d - 0.2, M.concD, { b: 0.008 });
+        if (faction === 'ember') { // scorched iron apron, spiked corner posts, razor wire on three sides, hanging chain across the front
+          S.box(0, 0, 0, w - 0.02, 0.06, d - 0.02, M.ironD, { b: 0 }); S.box(0, 0.05, 0, w - 0.2, 0.03, d - 0.2, M.concD, { b: 0 });
+          for (let i = 0; i < 4; i++) S.box((hash(i, w * 7, 1) - 0.5) * (w - 0.5), 0.079, (hash(i, d * 7, 2) - 0.5) * (d - 0.5), 0.16 + hash(i, 3, 3) * 0.3, 0.004, 0.12 + hash(i, 5, 5) * 0.22, i & 1 ? M.black : M.rust, { b: 0, ry: i });
           const ax = w / 2 - 0.09, az = d / 2 - 0.09;
-          for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const x = sx * ax, z = sz * az; S.box(x, 0.05, z, 0.14, 0.24, 0.14, M.iron); S.cone(x, 0.29, z, 0.085, 0.2, M.ironD, { seg: 4 }); S.box(x, 0.2, z, 0.155, 0.035, 0.155, M.teamD); }
-          const chain = (x0, z0, x1, z1) => { const n = Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.09); for (let i = 1; i < n; i++) { const k = i / n; S.torus(x0 + (x1 - x0) * k, 0.22 - Math.sin(k * Math.PI) * 0.1, z0 + (z1 - z0) * k, 0.04, 0.01, M.gun, { ry: x0 === x1 ? Math.PI / 2 : 0, rx: i & 1 ? Math.PI / 2 : 0, seg: 4, n: 8 }); } };
-          chain(-ax, -az, ax, -az); chain(-ax, -az, -ax, az); chain(ax, -az, ax, az);
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+            const x = sx * ax, z = sz * az;
+            S.box(x, 0.05, z, 0.15, 0.22, 0.15, M.iron, { b: 0 }); S.box(x, 0.25, z, 0.19, 0.04, 0.19, M.ironD, { b: 0 }); S.cone(x, 0.29, z, 0.07, 0.26, M.metal, { seg: 4 });
+            if (sz > 0) S.box(x, 0.15, z + 0.076, 0.04, 0.05, 0.012, M.orange, { b: 0 });
+          }
+          K.wire(-ax, -az, ax, -az, 0.07, 0.16); K.wire(-ax, -az, -ax, az, 0.07, 0.16); K.wire(ax, -az, ax, az, 0.07, 0.16);
+          eChainLinks(S, [-ax, 0.2, az], [ax, 0.2, az], 0.09, 0.2);
           return;
         }
         const base = faction === 'ember' ? M.ironD : faction === 'neutral' ? M.concD : M.steelD;
@@ -1111,19 +1122,31 @@ var MC = globalThis.MC || (globalThis.MC = {});
           for (const sx of [-1, 1]) S.prism([[x + sx * hx - 0.03, z - hz * 0.5], [x + sx * hx + 0.03, z - hz * 0.5], [x + sx * hx + 0.03, z + hz * 0.3], [x + sx * hx - 0.03, z + hz * 0.3]], y, h + 0.2, M.steelL, { tx: 0.5, tz: 0.18, dz: -hz * 0.3 });
           return;
         }
-        if (FAC === 'e') { // brutalist block: buttressed corners, spikes, battlements, furnace slits
+        if (FAC === 'e') { // fortress slab: battered footing, riveted plate walls, buttress straps, spiked cornice, soot streaks, corner keeps
           if (m === M.conc || m === M.wood) m = M.iron;
-          S.box(x, y, z, w + 0.1, 0.12, d + 0.1, M.concD);
-          S.box(x, y, z, w, h, d, m, { b: 0.015 });
-          S.box(x, y + h, z, w - 0.08, 0.035, d - 0.08, M.ironD);
-          S.box(x, y + h * 0.66, z, w + 0.03, 0.05, d + 0.03, M.rust, { b: 0 });
+          const hx = w / 2, hz = d / 2, top = y + h;
+          S.box(x, y - 0.02, z, w + 0.2, 0.1, d + 0.2, M.concD, { b: 0.02 });
+          S.box(x, y + 0.06, z, w + 0.06, 0.16, d + 0.06, M.ironD, { b: 0.02 });
+          S.box(x, y + 0.06, z, w, h - 0.06, d, m, { b: 0.015 });
+          S.box(x, y + h * 0.6, z, w + 0.035, 0.05, d + 0.035, M.rust, { b: 0 });
+          const nx = Math.max(2, Math.round(w / 0.6)), nz = Math.max(2, Math.round(d / 0.6));
+          for (let i = 0; i <= nx; i++) S.box(x - hx + i * w / nx, y + 0.08, z + hz + 0.012, 0.06, h - 0.08, 0.03, M.ironD, { b: 0 });
+          for (const s of [-1, 1]) for (let i = 1; i < nz; i++) S.box(x + s * (hx + 0.012), y + 0.08, z - hz + i * d / nz, 0.03, h - 0.08, 0.06, M.ironD, { b: 0 });
+          for (let i = 0; i < 3; i++) S.box(x - hx + 0.15 + hash(i, 41, w * 9) * (w - 0.3), y + h * (0.3 + hash(i, 42, 3) * 0.25), z + hz + 0.006, 0.045, 0.1 + hash(i, 43, 3) * 0.18, 0.006, M.black, { b: 0 });
+          S.box(x, top, z, w + 0.18, 0.08, d + 0.18, M.ironD, { b: 0.015 });
+          S.box(x, top + 0.08, z, w - 0.04, 0.035, d - 0.04, M.ironD, { b: 0 });
+          K.roof(x, top + 0.115, z, w - 0.06, d - 0.06);
+          const ns = Math.max(3, Math.round((w + 0.18) / 0.5));
+          for (let i = 0; i < ns; i++) S.cone(x - (w + 0.18) / 2 + (i + 0.5) * (w + 0.18) / ns, top + 0.08, z + hz + 0.07, 0.03, 0.13, M.metal, { seg: 4 });
+          const nb = Math.max(3, Math.round(w / 0.5)), nzz = Math.max(3, Math.round(d / 0.5));
+          for (let i = 0; i <= nb; i++) S.box(x - hx + 0.1 + i * (w - 0.2) / nb, top + 0.115, z - hz + 0.04, 0.15, 0.12, 0.07, M.ironD, { b: 0 });
+          for (const s of [-1, 1]) for (let i = 1; i < nzz; i++) S.box(x + s * (hx - 0.04), top + 0.115, z - hz + i * d / nzz, 0.07, 0.12, 0.15, M.ironD, { b: 0 });
           for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-            const px = x + sx * (w / 2), pz = z + sz * (d / 2);
-            S.box(px, y, pz, 0.17, h + 0.17, 0.17, M.ironD, { b: 0.012 }); S.cone(px, y + h + 0.17, pz, 0.11, 0.26, M.iron, { seg: 4 }); S.box(px, y + h + 0.1, pz, 0.19, 0.035, 0.19, M.rust);
+            const px = x + sx * hx, pz = z + sz * hz;
+            S.box(px, y, pz, 0.2, h + 0.14, 0.2, M.ironD, { b: 0 }); S.box(px, y + h + 0.1, pz, 0.26, 0.05, 0.26, M.rust, { b: 0 });
+            S.cone(px, y + h + 0.15, pz, 0.1, 0.32, M.iron, { seg: 4 }); S.box(px + sx * 0.101, y + h * 0.7, pz + sz * 0.101, 0.012, 0.1, 0.012, M.orange, { b: 0 });
           }
-          const nx = Math.max(2, Math.floor(w / 0.24)), nz = Math.max(2, Math.floor(d / 0.24));
-          for (let i = 1; i < nx; i++) S.box(x - w / 2 + i * w / nx, y + h, z - d / 2 + 0.04, 0.11, 0.13, 0.08, M.ironD);
-          for (const sx of [-1, 1]) for (let i = 1; i < nz; i++) { S.box(x + sx * (w / 2 - 0.04), y + h, z - d / 2 + i * d / nz, 0.08, 0.13, 0.11, M.ironD); if (i & 1) S.box(x + sx * (w / 2 + 0.005), y + h * 0.28, z - d / 2 + i * d / nz, 0.015, h * 0.28, 0.06, M.orange, { b: 0 }); }
+          for (const s of [-1, 1]) for (let i = 1; i < nz; i += 2) S.box(x + s * (hx + 0.008), y + h * 0.3, z - hz + i * d / nz, 0.012, h * 0.22, 0.05, M.orange, { b: 0 });
           return;
         }
         S.box(x, y, z, w + 0.06, 0.08, d + 0.06, M.concD);
@@ -1140,11 +1163,28 @@ var MC = globalThis.MC || (globalThis.MC = {});
         for (let y = 0.13; y < h; y += 0.085) S.box(x, y, z + 0.05, w - 0.04, 0.035, 0.012, M.ironD, { b: 0 });
         if (glow) S.box(x, 0.09, z + 0.06, w - 0.08, 0.035, 0.012, glow, { b: 0 });
         if (FAC === 'm') for (const s of [-1, 1]) { S.rod([x + s * (w / 2 + 0.14), 0.08, z + 0.07], [x + s * (w / 2 + 0.01), h + 0.2, z + 0.07], 0.045, M.steelL); S.rod([x + s * (w / 2 + 0.11), 0.1, z + 0.11], [x + s * (w / 2), h + 0.14, z + 0.11], 0.013, M.cyan); }
-        if (FAC === 'e') { S.torus(x, h + 0.06, z + 0.07, w / 2 + 0.05, 0.05, M.ironD, { arc: Math.PI, seg: 6, n: 14 }); for (let i = 1; i < 6; i++) S.cone(x - w / 2 + i * w / 6, h + 0.01, z + 0.07, 0.022, 0.1, M.metal, { rx: Math.PI }); S.box(x, 0.075, z + 0.1, w + 0.02, 0.02, 0.1, M.orange, { b: 0 }); }
+        if (FAC === 'e') { // blast door with a toothed jaw lintel, glowing sill and an iron skull above
+          S.prism([[x - w / 2 - 0.12, z + 0.02], [x + w / 2 + 0.12, z + 0.02], [x + w / 2 + 0.12, z + 0.12], [x - w / 2 - 0.12, z + 0.12]], h + 0.06, 0.12, M.ironD, { tx: 0.9 });
+          const nt = Math.max(4, Math.round(w / 0.1));
+          for (let i = 0; i < nt; i++) S.cone(x - w / 2 + (i + 0.5) * w / nt, h + 0.065, z + 0.07, 0.024, 0.09, M.metal, { rx: Math.PI, seg: 4 });
+          for (let i = 0; i < nt - 1; i++) S.cone(x - w / 2 + (i + 1) * w / nt, 0.08, z + 0.07, 0.016, 0.05, M.metal, { seg: 4 });
+          S.box(x, 0.075, z + 0.1, w + 0.02, 0.02, 0.1, M.orange, { b: 0 });
+          K.plaque(x, h + 0.21, z + 0.1, 0.13);
+          return;
+        }
         K.hazard(x, h + 0.16, z + 0.03, w + 0.12, 0.05);
       },
       stack(x, z, r, h, m, y) {
         y = y == null ? 0.08 : y;
+        if (FAC === 'e') { // furnace flue: ringed tapering shaft, flared sooty crown with a spiked rim and a glowing throat
+          S.cyl(x, y, z, r * 1.3, 0.16, M.concD, { seg: 8 }); S.cyl(x, y + 0.16, z, r * 1.1, 0.05, M.ironD, { seg: 8 });
+          S.cyl(x, y, z, r, h, m, { r2: r * 0.8, seg: 8 });
+          for (const k of [0.35, 0.75]) S.cyl(x, y + h * k, z, r * (1 - 0.2 * k) + 0.012, 0.035, M.rust, { seg: 8 });
+          S.box(x + r * 0.98, y + 0.2, z, 0.012, h * 0.7, 0.025, M.black, { b: 0 });
+          S.cyl(x, y + h, z, r * 1.02, 0.09, M.gun, { r2: r * 1.2, seg: 8 }); S.cyl(x, y + h + 0.09, z, r * 0.96, 0.01, M.black, { seg: 8 }); S.cyl(x, y + h + 0.095, z, r * 0.6, 0.01, M.orange, { seg: 8 });
+          for (let i = 0; i < 4; i++) { const an = i * TAU / 4; S.cone(x + Math.cos(an) * r * 1.1, y + h + 0.06, z + Math.sin(an) * r * 1.1, 0.016, 0.1, M.metal, { seg: 4 }); }
+          return;
+        }
         S.cyl(x, y, z, r * 1.25, 0.14, M.concD); S.cyl(x, y, z, r, h, m, { r2: r * 0.82 });
         for (const k of [0.45, 0.78]) S.torus(x, y + h * k, z, r * (1 - 0.18 * k) + 0.005, 0.018, M.gun, { rx: Math.PI / 2 });
         S.cyl(x, y + h, z, r * 0.92, 0.07, M.gun); S.cyl(x, y + h + 0.071, z, r * 0.6, 0.005, M.black);
@@ -1162,7 +1202,39 @@ var MC = globalThis.MC || (globalThis.MC = {});
       crates(x, z, n, seed) { for (let i = 0; i < n; i++) S.box(x + hash(i, seed) * 0.3, 0.08, z + hash(i, seed, 2) * 0.22, 0.13, 0.09 + hash(i, seed, 3) * 0.06, 0.13, i & 1 ? M.olive : M.wood, { ry: hash(i, seed, 4) }); },
       pipeRing(x, y, z, r, m) { S.torus(x, y, z, r, 0.022, m, { rx: Math.PI / 2 }); },
       helipad(x, y, z, r) { S.cyl(x, y, z, r, 0.035, M.gun, { seg: 24 }); S.torus(x, y + 0.04, z, r * 0.82, 0.016, M.yellow, { rx: Math.PI / 2 }); for (const s of [-1, 1]) S.box(x + s * r * 0.28, y + 0.036, z, 0.05, 0.008, r * 0.8, M.team, { b: 0 }); S.box(x, y + 0.036, z, r * 0.56, 0.008, 0.05, M.team, { b: 0 }); },
-      teeth(x, y, z, n, w, h, d, m) { for (let i = 0; i < n; i++) { const x0 = x - n * w / 2 + i * w; S.prism([[x0, z - d / 2], [x0 + w, z - d / 2], [x0 + w, z + d / 2], [x0, z + d / 2]], y, h, m, { tx: 0.12, tz: 1, dx: -w * 0.42 }); S.box(x0 + 0.04, y + 0.03, z, 0.015, h * 0.55, d * 0.8, M.cyan, { b: 0 }); } },
+      teeth(x, y, z, n, w, h, d, m) { for (let i = 0; i < n; i++) { const x0 = x - n * w / 2 + i * w; S.prism([[x0, z - d / 2], [x0 + w, z - d / 2], [x0 + w, z + d / 2], [x0, z + d / 2]], y, h, m, { tx: 0.12, tz: 1, dx: -w * 0.42 }); S.box(x0 + 0.04, y + 0.03, z, 0.015, h * 0.55, d * 0.8, FAC === 'e' ? M.orange : M.cyan, { b: 0 }); } },
+      // ---- Iron Dominion fortress kit
+      roof(x, y, z, w, d) { // riveted plate seams over a flat roof
+        const n = Math.max(2, Math.round(w / 0.5)), k = Math.max(1, Math.round(d / 0.7));
+        for (let i = 1; i < n; i++) S.box(x - w / 2 + i * w / n, y, z, 0.026, 0.01, d - 0.08, M.black, { b: 0 });
+        for (let i = 1; i < k; i++) S.box(x, y, z - d / 2 + i * d / k, w - 0.08, 0.01, 0.026, M.black, { b: 0 });
+      },
+      wire(x0, z0, x1, z1, y, h) { // razor wire zig-zagged between rusted posts
+        const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(2, Math.round(L / 0.7));
+        for (let i = 0; i <= n; i++) {
+          const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n;
+          if (i % 2 === 0) S.rod([x, y, z], [x, y + h, z], 0.014, M.ironD, { seg: 4 });
+          if (i < n) S.rod([x, y + h * (i & 1 ? 0.25 : 0.9), z], [x0 + (x1 - x0) * (i + 1) / n, y + h * (i & 1 ? 0.9 : 0.25), z0 + (z1 - z0) * (i + 1) / n], 0.006, M.metal, { seg: 3 });
+        }
+      },
+      grate(x, y, z, w, d) { // furnace vent: dark frame with glowing slats
+        S.box(x, y, z, w, 0.03, d, M.black, { b: 0 }); const n = Math.max(2, Math.round(d / 0.07));
+        for (let i = 0; i < n; i++) S.box(x, y + 0.025, z - d / 2 + (i + 0.5) * d / n, w - 0.05, 0.012, d / n * 0.5, M.orange, { b: 0 });
+      },
+      flare(x, y, z, h) { S.rod([x, y, z], [x, y + h, z], 0.022, M.ironD, { seg: 5 }); S.cone(x, y + h, z, 0.05, 0.15, M.orange, { seg: 5 }); },
+      plaque(x, y, z, s) { // small iron skull plate facing +z
+        S.box(x, y, z, s * 1.7, s * 1.5, 0.025, M.ironD, { b: 0.006 }); S.box(x, y + s * 0.34, z + 0.018, s * 1.15, s * 0.8, 0.02, EBONE, { b: 0.005 }); S.box(x, y + s * 0.1, z + 0.018, s * 0.6, s * 0.35, 0.02, EBONE, { b: 0 });
+        for (const q of [-1, 1]) { S.box(x + q * s * 0.3, y + s * 0.42, z + 0.03, s * 0.28, s * 0.2, 0.012, M.black, { b: 0 }); S.box(x + q * s * 0.3, y + s * 0.42, z + 0.038, s * 0.16, s * 0.1, 0.01, M.orange, { b: 0 }); S.cone(x + q * s * 0.95, y + s * 0.6, z + 0.01, s * 0.1, s * 0.5, M.metal, { rz: -q * 1.15, seg: 4 }); }
+      },
+      emblem(x, y, z, r) { // horned bone skull on an iron plate, laid flat on a roof, jaw toward +z
+        const P = (pts) => pts.map((p) => [x + p[0] * r, z + p[1] * r]);
+        S.prism(P([[-1.1, -0.25], [-0.75, -1.1], [0.75, -1.1], [1.1, -0.25], [0.8, 1.05], [-0.8, 1.05]]), y, 0.03, M.ironD);
+        S.prism(P([[-0.62, -0.62], [-0.34, -0.92], [0.34, -0.92], [0.62, -0.62], [0.62, 0.08], [0.38, 0.34], [-0.38, 0.34], [-0.62, 0.08]]), y + 0.03, 0.045, EBONE);
+        S.prism(P([[-0.34, 0.34], [0.34, 0.34], [0.27, 0.82], [-0.27, 0.82]]), y + 0.03, 0.04, EBONE);
+        for (const s of [-1, 1]) { S.prism(P([[s * 0.1, -0.12], [s * 0.52, -0.26], [s * 0.46, 0.08], [s * 0.14, 0.14]]), y + 0.075, 0.012, M.black); S.prism(P([[s * 0.2, -0.08], [s * 0.42, -0.16], [s * 0.4, 0.0], [s * 0.22, 0.04]]), y + 0.087, 0.01, M.orange); S.cone(x + s * 1.2 * r, y + 0.07, z - 0.62 * r, 0.13 * r, 0.9 * r, M.metal, { rz: -s * 1.35, seg: 4 }); }
+        S.prism(P([[0, 0.12], [0.1, 0.32], [-0.1, 0.32]]), y + 0.075, 0.012, M.black);
+        for (let i = -2; i <= 2; i++) S.box(x + i * 0.12 * r, y + 0.073, z + 0.6 * r, 0.03 * r, 0.01, 0.22 * r, M.black, { b: 0 });
+      },
     };
     return K;
   }
@@ -1485,25 +1557,245 @@ var MC = globalThis.MC || (globalThis.MC = {});
     },
   };
 
+  // ---------------------------------------------------------------- Iron Dominion fortress buildings (brutal industrial redesign)
+  // Smokestack, plume and glow anchors used by buildingFx() are kept in place.
+  const eHedge = (S, x, z, s) => { S.rod([x - s, 0.05, z - s], [x + s, 0.05 + s * 2, z + s], 0.016, M.rust, { seg: 4 }); S.rod([x - s, 0.05, z + s], [x + s, 0.05 + s * 2, z - s], 0.016, M.rust, { seg: 4 }); S.rod([x - s, 0.05 + s, z], [x + s, 0.05 + s, z], 0.016, M.ironD, { seg: 4 }); };
+  const eBrazier = (S, x, y, z, h) => { S.rod([x, y, z], [x, y + h, z], 0.018, M.ironD, { seg: 4 }); S.cyl(x, y + h, z, 0.07, 0.05, M.gun, { r2: 0.045, seg: 6 }); S.ball(x, y + h + 0.05, z, 0.05, M.orange, { seg: 6, rows: 4, half: true }); };
+  const eSkullStake = (S, x, z, h) => { S.rod([x, 0.06, z], [x, 0.06 + h, z], 0.014, M.ironD, { seg: 4 }); S.ball(x, 0.06 + h + 0.03, z, 0.034, EBONE, { seg: 6, rows: 4, sy: 1.1 }); S.box(x, 0.06 + h + 0.005, z + 0.025, 0.045, 0.012, 0.012, M.black, { b: 0 }); };
+  const eDrums = (S, x, z, n) => { for (let i = 0; i < n; i++) { const bx = x + (i % 3) * 0.15, bz = z + ((i / 3) | 0) * 0.15; S.cyl(bx, 0.08, bz, 0.062, 0.17, i & 1 ? M.rust : M.ironD, { seg: 8 }); S.cyl(bx, 0.15, bz, 0.067, 0.02, M.gun, { seg: 8 }); } };
+  const eHeap = (S, x, z, r, n, seed) => { for (let i = 0; i < n; i++) S.ico(x + (hash(i, seed, 1) - 0.5) * r * 1.6, 0.07 + hash(i, seed, 2) * r * 0.5, z + (hash(i, seed, 3) - 0.5) * r * 1.6, r * (0.35 + hash(i, seed, 4) * 0.4), i % 3 === 0 ? M.rust : i % 3 === 1 ? M.ironD : ECOAL, { rx: i, ry: i * 2, sy: 0.7 }); };
+  const eBanner = (S, x, y, z, w, h) => { S.box(x, y, z, w, h, 0.012, EBAN, { b: 0 }); S.box(x, y + h - 0.025, z + 0.004, w + 0.03, 0.03, 0.02, M.ironD, { b: 0 }); for (let i = 0; i < 3; i++) S.cone(x - w / 2 + (i + 0.5) * w / 3, y - 0.07, z, w * 0.14, 0.09, EBAN, { rx: Math.PI, seg: 3 }); S.box(x, y + h * 0.45, z + 0.008, w * 0.3, h * 0.22, 0.006, EBONE, { b: 0 }); };
+  const eCrenel = (S, x, y, z, r, n, m) => { for (let i = 0; i < n; i++) { const an = i * TAU / n; S.box(x + Math.cos(an) * r, y, z + Math.sin(an) * r, 0.09, 0.1, 0.07, m, { b: 0, ry: -an }); } };
+
+  Object.assign(BUILD, {
+    e_hq(a, S, K) { // War Citadel
+      K.block(0, 0.1, 2.55, 0.65, 2.15, M.iron);
+      for (const x of [-0.98, 0.98]) { // flanking keeps with crenellated crowns and braziers
+        S.box(x, 0.75, -0.6, 0.62, 0.66, 0.64, M.ironD, { b: 0.03 }); S.box(x, 1.41, -0.6, 0.78, 0.07, 0.8, M.rust, { b: 0 });
+        for (let i = 0; i < 4; i++) for (const s of [-1, 1]) S.box(x - 0.3 + i * 0.2, 1.48, -0.6 + s * 0.37, 0.11, 0.12, 0.06, M.ironD, { b: 0 });
+        for (const s of [-1, 1]) for (const z of [-0.72, -0.48]) S.box(x + s * 0.37, 1.48, z, 0.06, 0.12, 0.11, M.ironD, { b: 0 });
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) S.cone(x + sx * 0.3, 1.48, -0.6 + sz * 0.3, 0.045, 0.3, M.metal, { seg: 4 });
+        eBrazier(S, x, 1.48, -0.6, 0.18); K.windows(x, 1.0, -0.28, 2, 0.18, M.orange, 0.07, 0.1); S.box(x, 1.2, -0.275, 0.4, 0.02, 0.02, M.rust, { b: 0 });
+      }
+      S.box(0, 0.8, -0.3, 1.0, 0.63, 0.9, M.rust, { b: 0.08 }); S.box(0, 1.43, -0.3, 1.1, 0.06, 1.0, M.ironD, { b: 0 }); K.roof(0, 1.49, -0.3, 1.0, 0.9);
+      S.box(0, 1.49, -0.55, 0.72, 0.34, 0.4, M.ironD, { b: 0.04 }); S.box(0, 1.83, -0.55, 0.82, 0.05, 0.5, M.rust, { b: 0 }); K.windows(0, 1.62, -0.345, 3, 0.2, M.orange, 0.08, 0.1);
+      for (const x of [-0.3, 0, 0.3]) S.cone(x, 1.88, -0.78, 0.04, 0.22, M.metal, { seg: 4 });
+      K.emblem(0, 1.49, -0.08, 0.2); K.windows(0, 1.0, 0.17, 4, 0.2, M.orange, 0.08, 0.12);
+      K.grate(0.45, 0.85, 0.62, 0.5, 0.36); K.grate(-0.35, 0.85, 0.62, 0.4, 0.36);
+      K.door(0, 1.18, 0.7, 0.42, M.orange);
+      for (const s of [-1, 1]) eBanner(S, s * 0.66, 0.28, 1.2, 0.2, 0.4);
+      K.stack(-1.05, 0.55, 0.19, 1.14, M.ironD, 0.86); K.stack(1.08, 0.5, 0.14, 0.85, M.rust, 0.86);
+      K.mast(0.52, 1.49, -0.52, 0.8); K.flag(0.98, 1.48, -0.6, 0.5); K.flag(-0.98, 1.48, -0.6, 0.5);
+      eHeap(S, -1.2, 1.05, 0.2, 4, 3); eDrums(S, 1.0, 1.05, 3);
+    },
+    e_power(a, S, K) { // Furnace Dynamo
+      K.block(-0.05, 0.3, 1.5, 0.45, 0.95, M.ironD);
+      K.stack(-0.55, -0.4, 0.21, 1.25, M.rust); K.stack(-0.02, -0.5, 0.21, 1.45, M.iron);
+      S.cyl(0.55, 0.08, -0.3, 0.36, 0.5, M.iron, { seg: 12 }); for (const y of [0.2, 0.42]) S.cyl(0.55, y, -0.3, 0.385, 0.04, M.rust, { seg: 12 });
+      S.ball(0.55, 0.58, -0.3, 0.36, M.ironD, { half: true, sy: 0.6, seg: 12, rows: 5 }); S.cyl(0.55, 0.78, -0.3, 0.14, 0.02, M.black, { seg: 8 }); S.cyl(0.55, 0.795, -0.3, 0.1, 0.02, M.orange, { seg: 8 });
+      for (let i = 0; i < 8; i++) { const an = i * TAU / 8; S.cone(0.55 + Math.cos(an) * 0.4, 0.34, -0.3 + Math.sin(an) * 0.4, 0.03, 0.22, M.metal, { seg: 4, rz: -Math.cos(an) * 0.35, rx: Math.sin(an) * 0.35 }); }
+      K.door(-0.3, 0.78, 0.45, 0.28, M.orange); K.windows(0.35, 0.27, 0.78, 3, 0.15, M.orange, 0.09, 0.09);
+      K.pipe([-0.55, 0.78, -0.18], [0.5, 0.74, -0.04], 0.05, M.copper); K.vents(-0.55, 0.66, 0.3, 4); K.emblem(0.22, 0.65, 0.4, 0.17);
+      eHeap(S, 0.7, 0.9, 0.17, 4, 7); S.ico(0.72, 0.16, 0.9, 0.05, M.orange, { sy: 0.7 }); eDrums(S, -0.85, 0.72, 2);
+    },
+    e_refinery(a, S, K) { // Smelting Works
+      K.block(-0.45, -0.45, 1.7, 0.75, 1.35, M.rust);
+      K.teeth(-0.45, 0.95, -0.45, 3, 0.52, 0.34, 1.2, M.ironD);
+      K.stack(-1.15, -1.0, 0.16, 1.7, M.ironD); K.stack(-0.7, -1.12, 0.12, 1.35, M.ironD);
+      S.cyl(0.9, 0.08, -0.55, 0.46, 0.62, M.ironD, { seg: 14 }); for (const y of [0.22, 0.52]) S.cyl(0.9, y, -0.55, 0.485, 0.045, M.rust, { seg: 14 });
+      S.cyl(0.9, 0.7, -0.55, 0.4, 0.015, M.orange, { seg: 14 }); for (let i = 0; i < 12; i++) { const an = i * TAU / 12; S.box(0.9 + Math.cos(an) * 0.45, 0.7, -0.55 + Math.sin(an) * 0.45, 0.07, 0.12, 0.17, M.gun, { b: 0, ry: -an }); }
+      for (let i = 0; i < 6; i++) { const an = i * TAU / 6 + 0.3; S.rod([0.9 + Math.cos(an) * 0.47, 0.12, -0.55 + Math.sin(an) * 0.47], [0.9 + Math.cos(an) * 0.47, 0.64, -0.55 + Math.sin(an) * 0.47], 0.012, M.orange, { seg: 3 }); }
+      S.rod([1.38, 0.08, -1.02], [1.38, 1.5, -1.02], 0.06, M.ironD); S.rod([1.38, 1.45, -1.02], [0.9, 1.45, -0.55], 0.05, M.ironD); S.rod([0.9, 1.45, -0.55], [0.9, 1.0, -0.55], 0.01, M.gun); S.box(0.9, 0.88, -0.55, 0.16, 0.14, 0.12, M.rust, { b: 0.02 }); S.cone(0.9, 0.78, -0.55, 0.04, 0.1, M.metal, { rx: Math.PI, seg: 4 });
+      S.box(0.66, 0.3, 0.2, 0.22, 0.035, 0.85, M.gun, { rx: -0.42, b: 0 }); for (const s of [-1, 1]) S.box(0.66 + s * 0.12, 0.3, 0.2, 0.025, 0.07, 0.85, M.ironD, { rx: -0.42, b: 0 });
+      K.door(-0.55, 0.23, 0.6, 0.4, M.orange); K.emblem(-0.55, 0.095, 0.58, 0.2);
+      S.box(0.35, 0.08, 0.82, 1.7, 0.035, 0.98, M.ironD, { b: 0 });
+      for (let i = 0; i < 16; i++) S.ico(0.3 + hash(i, 71) * 1.0, 0.13 + hash(i, 72) * 0.06, 0.56 + hash(i, 73) * 0.55, 0.07 + hash(i, 74) * 0.05, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
+      eDrums(S, -1.2, 0.8, 5);
+    },
+    e_barracks(a, S, K) { // Draft Hall
+      K.block(0, -0.1, 1.5, 0.42, 1.1, M.rust);
+      S.prism([[-0.8, -0.62], [0.8, -0.62], [0.8, 0.4], [-0.8, 0.4]], 0.6, 0.38, M.ironD, { tx: 0.92, tz: 0.12 });
+      for (let x = -0.7; x <= 0.71; x += 0.28) S.cone(x, 0.97, -0.11, 0.05, 0.26, M.metal, { seg: 4 });
+      for (let x = -0.7; x <= 0.71; x += 0.35) { S.rod([x, 0.6, 0.4], [x, 0.98, -0.11], 0.016, M.rust, { seg: 4 }); S.rod([x, 0.6, -0.62], [x, 0.98, -0.11], 0.016, M.rust, { seg: 4 }); }
+      K.door(0, 0.46, 0.34, 0.32, M.orange); K.windows(-0.5, 0.27, 0.46, 2, 0.17, M.orange, 0.08, 0.1); K.windows(0.5, 0.27, 0.46, 2, 0.17, M.orange, 0.08, 0.1);
+      // iron cage with a heap of skulls
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) S.rod([-0.62 + sx * 0.14, 0.06, 0.74 + sz * 0.12], [-0.62 + sx * 0.14, 0.42, 0.74 + sz * 0.12], 0.014, M.ironD, { seg: 4 });
+      S.box(-0.62, 0.42, 0.74, 0.32, 0.025, 0.28, M.ironD, { b: 0 }); S.box(-0.62, 0.06, 0.74, 0.32, 0.02, 0.28, M.gun, { b: 0 }); for (let i = 0; i < 4; i++) S.ball(-0.7 + (i % 2) * 0.14, 0.12 + (i >> 1) * 0.08, 0.7 + (i & 1) * 0.08, 0.05, EBONE, { seg: 6, rows: 4 });
+      S.cone(-0.62, 0.445, 0.74, 0.04, 0.16, M.metal, { seg: 4 });
+      K.stack(0.55, -0.35, 0.08, 0.6, M.ironD, 0.55); K.flag(-0.8, 0.08, 0.65, 1.15); K.emblem(0.5, 0.09, 0.8, 0.16);
+      eDrums(S, -0.9, -0.92, 3);
+    },
+    e_factory(a, S, K) { // Siege Foundry
+      K.block(0, -0.35, 2.68, 0.8, 1.75, M.ironD);
+      K.teeth(0, 0.97, -0.35, 4, 0.64, 0.42, 1.55, M.iron);
+      K.stack(-1.1, -1.15, 0.22, 1.9, M.rust); K.stack(-0.55, -1.2, 0.18, 1.55, M.rust);
+      K.door(0, 0.54, 1.3, 0.66, M.orange);
+      for (const s of [-1, 1]) { // press bays
+        S.box(s * 1.08, 0.08, 0.58, 0.44, 0.82, 0.3, M.iron, { b: 0.05 }); S.box(s * 1.08, 0.9, 0.58, 0.52, 0.06, 0.38, M.rust, { b: 0 }); K.windows(s * 1.08, 0.3, 0.73, 2, 0.16, M.orange);
+        for (let i = 0; i < 3; i++) S.cone(s * 1.08 - 0.15 + i * 0.15, 0.96, 0.58, 0.04, 0.2, M.metal, { seg: 4 });
+      }
+      // gantry crane over the bay door with a hanging engine block
+      for (const s of [-1, 1]) S.rod([s * 0.8, 0.08, 1.05], [s * 0.8, 1.35, 1.05], 0.055, M.ironD, { seg: 6 });
+      S.box(0, 1.32, 1.05, 1.75, 0.09, 0.14, M.rust, { b: 0 }); S.box(0.2, 1.22, 1.05, 0.22, 0.1, 0.2, M.gun); S.rod([0.2, 1.22, 1.05], [0.2, 0.9, 1.05], 0.01, M.gun); S.rod([0.12, 0.9, 1.05], [0.28, 0.9, 1.05], 0.02, M.metal); S.box(0.2, 0.74, 1.05, 0.18, 0.16, 0.16, M.ironD, { b: 0.02 });
+      const D = a.part('spin', [1.08, 0.95, 0.58], { speed: 1.2 }); D.cyl(0, 0, 0, 0.15, 0.04, M.gun, { seg: 10 }); for (let i = 0; i < 8; i++) D.box(Math.cos(i * TAU / 8) * 0.17, 0.0, Math.sin(i * TAU / 8) * 0.17, 0.07, 0.04, 0.05, M.gun, { b: 0, ry: -i * TAU / 8 }); D.cyl(0, 0.04, 0, 0.045, 0.03, M.orange, { seg: 6 });
+      S.box(0, 0.085, 1.0, 1.4, 0.02, 0.8, M.ironD, { b: 0 }); K.emblem(0, 0.105, 0.84, 0.3); eDrums(S, -1.3, 0.9, 6); eHeap(S, 1.2, 1.2, 0.2, 5, 11);
+    },
+    e_radar(a, S, K) { // Signal Bunker
+      K.block(0, 0.1, 1.55, 0.45, 1.35, M.iron);
+      S.box(-0.4, 0.66, -0.25, 0.55, 0.36, 0.5, M.ironD, { b: 0.05 }); K.mast(-0.4, 1.02, -0.25, 1.0);
+      K.windows(-0.4, 0.28, 0.79, 3, 0.16, M.orange); K.door(0.4, 0.78, 0.28, 0.27, M.orange);
+      for (const s of [-1, 1]) S.rod([0.35 + s * 0.3, 0.65, 0.05], [0.35 + s * 0.06, 1.2, 0.05], 0.04, M.gun, { seg: 6 });
+      eDrums(S, 0.45, -0.6, 4); for (const x of [-0.55, -0.25]) eSkullStake(S, x, 0.9, 0.3); eHeap(S, 0.5, 0.95, 0.15, 3, 5);
+      const D = a.part('spin', [0.35, 1.4, 0.05], { speed: 1.1 }); D.cyl(0, -0.2, 0, 0.05, 0.2, M.gun, { seg: 8 }); D.box(0, 0, 0, 0.07, 0.36, 0.95, M.ironD, { b: 0.015 });
+      for (let i = -4; i <= 4; i++) D.box(0.045, 0.02, i * 0.1, 0.02, 0.3, 0.022, M.metal, { b: 0 });
+      for (const s of [-1, 1]) { D.cone(0.0, 0.17, s * 0.5, 0.045, 0.34, M.metal, { rz: -0.25, rx: s * 0.9, seg: 4 }); D.cone(0.0, 0.17, s * 0.28, 0.03, 0.22, M.metal, { rz: -0.2, seg: 4 }); }
+      D.rod([0, 0.21, 0], [0.3, 0.21, 0], 0.014, M.black, { seg: 4 }); D.ball(0.3, 0.21, 0, 0.035, M.redG, { seg: 6, rows: 4 });
+    },
+    e_tech(a, S, K) { // War Research Bureau
+      K.block(0, 0, 2.68, 0.55, 1.65, M.iron);
+      S.box(-0.7, 0.73, -0.2, 0.95, 0.5, 0.85, M.ironD, { b: 0.06 }); S.box(-0.7, 1.23, -0.2, 1.05, 0.06, 0.95, M.rust, { b: 0 });
+      S.cyl(-0.7, 1.29, -0.2, 0.05, 0.78, M.gun, { seg: 8 }); for (let i = 0; i < 4; i++) S.cyl(-0.7, 1.4 + i * 0.16, -0.2, 0.2 - i * 0.04, 0.035, M.copper, { seg: 10 });
+      S.ball(-0.7, 2.14, -0.2, 0.11, M.cyan, { seg: 10, rows: 8 });
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) { S.rod([-0.7 + sx * 0.42, 1.29, -0.2 + sz * 0.36], [-0.7 + sx * 0.07, 2.0, -0.2 + sz * 0.06], 0.014, M.ironD, { seg: 4 }); S.cone(-0.7 + sx * 0.42, 1.29, -0.2 + sz * 0.36, 0.035, 0.18, M.metal, { seg: 4 }); }
+      for (const x of [0.45, 1.0]) { S.cyl(x, 0.73, -0.3, 0.24, 0.6, M.olive, { seg: 10 }); S.cyl(x, 1.33, -0.3, 0.2, 0.02, M.green, { seg: 10 }); for (const y of [0.85, 1.2]) S.cyl(x, y, -0.3, 0.26, 0.04, M.gun, { seg: 10 }); for (let i = 0; i < 6; i++) { const an = i * TAU / 6; S.rod([x + Math.cos(an) * 0.24, 0.8, -0.3 + Math.sin(an) * 0.24], [x + Math.cos(an) * 0.24, 1.36, -0.3 + Math.sin(an) * 0.24], 0.01, M.ironD, { seg: 3 }); } }
+      K.pipe([0.45, 0.98, -0.05], [1.0, 0.98, -0.05], 0.05, M.copper); K.pipe([-0.2, 0.85, -0.2], [0.45, 0.85, -0.3], 0.06);
+      K.door(0.15, 0.83, 0.4, 0.34, M.orange); K.windows(-0.85, 0.32, 0.83, 3, 0.18, M.orange); K.windows(0.95, 0.32, 0.83, 3, 0.18, M.orange);
+      K.emblem(0.75, 0.725, 0.4, 0.2); eDrums(S, 1.55, 0.0, 3); for (const x of [-1.35, 1.35]) eSkullStake(S, x, 0.9, 0.34);
+    },
+    e_depot(a, S, K) { // Salvage Yard
+      S.box(0, 0.0, 0, 2.9, 0.05, 2.9, M.ironD, { b: 0 }); S.box(0, 0.045, 0, 2.7, 0.02, 2.7, M.concD, { b: 0 });
+      S.cyl(0, 0.065, 0.05, 1.05, 0.05, M.ironD, { seg: 24 }); S.cyl(0, 0.112, 0.05, 0.88, 0.01, M.orange, { seg: 24 }); S.cyl(0, 0.118, 0.05, 0.8, 0.012, M.ironD, { seg: 24 });
+      for (let i = 0; i < 12; i++) S.box(Math.cos(i * TAU / 12) * 0.55, 0.13, 0.05 + Math.sin(i * TAU / 12) * 0.55, 0.5, 0.015, 0.04, M.gun, { ry: -i * TAU / 12, b: 0 });
+      K.emblem(0, 0.13, 0.05, 0.3);
+      K.block(0.95, -1.0, 0.9, 0.5, 0.62, M.rust); K.windows(0.95, 0.35, -0.69, 3, 0.2, M.orange); K.stack(1.2, -1.1, 0.09, 0.7, M.ironD, 0.72);
+      S.rod([-1.1, 0.08, -0.6], [-1.1, 1.35, -0.6], 0.08, M.ironD, { seg: 8 }); S.rod([-1.1, 1.3, -0.6], [0.05, 1.5, -0.1], 0.06, M.rust); S.rod([0.05, 1.5, -0.1], [0.05, 0.88, -0.1], 0.012, M.gun); S.cyl(0.05, 0.78, -0.1, 0.13, 0.08, M.gun, { seg: 10 }); S.cyl(0.05, 0.74, -0.1, 0.1, 0.04, M.metal, { seg: 10 });
+      S.box(-1.0, 0.07, 0.95, 0.7, 0.14, 0.4, M.ironD, { rz: 0.08, ry: 0.4, b: 0.03 }); S.ball(-0.95, 0.2, 0.95, 0.17, M.rust, { half: true, sy: 0.6, seg: 8, rows: 4 }); S.rod([-0.9, 0.22, 0.95], [-0.5, 0.3, 1.1], 0.03, M.gun);
+      eHeap(S, -1.1, -0.2, 0.25, 6, 9); eHeap(S, 1.1, 0.5, 0.22, 5, 13); eDrums(S, 0.85, 1.05, 6);
+      K.wire(-1.38, -1.3, -1.38, 1.3, 0.07, 0.16); K.wire(1.38, -0.55, 1.38, 1.3, 0.07, 0.16);
+      for (const s of [-1, 1]) eBrazier(S, s * 0.6, 0.06, 1.3, 0.3); for (const x of [-0.3, 0.3]) eSkullStake(S, x, 1.38, 0.36);
+    },
+    e_shipyard(a, S, K) { // Iron Slipway
+      S.box(0, -0.3, -1.0, 2.8, 0.6, 0.92, M.concD); for (const x of [-1.13, 1.13]) S.box(x, -0.3, 0.4, 0.5, 0.55, 2.0, M.concD);
+      for (let z = -0.4; z <= 1.3; z += 0.28) for (const x of [-1.13, 1.13]) S.box(x, 0.25, z, 0.52, 0.03, 0.09, M.ironD);
+      for (let z = -0.3; z <= 1.31; z += 0.28) for (const x of [-1.3, -0.96, 0.96, 1.3]) S.cone(x, 0.28, z, 0.025, 0.12, M.metal, { seg: 4 });
+      K.block(-0.62, -1.05, 1.15, 0.65, 0.65, M.rust, 0.3); K.teeth(-0.62, 1.15, -1.05, 2, 0.55, 0.28, 0.6, M.ironD); K.door(-0.62, -0.72, 0.4, 0.6, M.orange);
+      S.rod([0.9, 0.3, -1.0], [0.9, 1.6, -1.0], 0.085, M.ironD, { seg: 8 }); S.rod([0.9, 1.55, -1.0], [0.05, 1.45, -0.4], 0.06, M.rust); S.rod([0.05, 1.45, -0.4], [0.05, 0.6, -0.4], 0.012, M.black); S.box(0.05, 0.5, -0.4, 0.2, 0.1, 0.16, M.ironD); S.cone(0.05, 0.4, -0.4, 0.05, 0.12, M.metal, { rx: Math.PI, seg: 4 });
+      K.stack(0.4, -1.2, 0.13, 0.9, M.ironD, 0.3); K.flag(1.15, 0.25, -0.4, 1.0); K.emblem(1.13, 0.28, 0.95, 0.2); K.emblem(-1.13, 0.28, 0.95, 0.2);
+      for (const z of [-0.3, 0.55, 1.35]) for (const x of [-0.9, 0.9]) S.ball(x, 0.28, z, 0.045, M.redG, { seg: 6, rows: 4 });
+    },
+    e_turret(a, S, K) { // Hammer Nest
+      S.cyl(0, 0.04, 0, 0.46, 0.06, M.concD, { seg: 10 }); S.cyl(0, 0.08, 0, 0.4, 0.12, M.ironD, { r2: 0.36, seg: 10 });
+      for (let i = 0; i < 10; i++) { const an = i * TAU / 10; S.cone(Math.cos(an) * 0.4, 0.1, Math.sin(an) * 0.4, 0.028, 0.2, M.metal, { seg: 4, rz: -Math.cos(an) * 0.6, rx: Math.sin(an) * 0.6 }); }
+      S.cyl(0, 0.2, 0, 0.2, 0.1, M.gun, { seg: 8 });
+      const T = a.part('turret', [0, 0.3, 0]); T.box(-0.02, 0, 0, 0.26, 0.14, 0.2, M.iron, { b: 0.025 }); T.box(0.11, -0.03, 0, 0.05, 0.28, 0.42, M.ironD, { b: 0 }); T.box(0.14, 0.12, 0, 0.012, 0.04, 0.34, M.orange, { b: 0 });
+      for (const s of [-1, 1]) { T.cone(0.1, 0.24, s * 0.18, 0.02, 0.1, M.metal, { seg: 4 }); T.box(-0.04, 0.02, s * 0.15, 0.12, 0.1, 0.07, M.olive, { b: 0 }); }
+      gun(T, 0.14, 0.09, 0, 0.38, 0.036); T.cyl(0.0, 0.1, 0, 0.05, 0.05, M.black, { seg: 6 });
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) eSkullStake(S, sx * 0.4, sz * 0.4, 0.22);
+      a.muzzle = [0.55, 0.39];
+    },
+    e_aa(a, S, K) { // Shredder Battery
+      S.cyl(0, 0.04, 0, 0.5, 0.05, M.concD, { seg: 10 }); S.box(0, 0.06, 0, 0.84, 0.17, 0.84, M.ironD, { b: 0.06 });
+      for (const x of [-0.36, 0.36]) for (const z of [-0.36, 0.36]) S.cone(x, 0.23, z, 0.045, 0.2, M.metal, { seg: 4 });
+      S.cyl(0, 0.23, 0, 0.26, 0.24, M.rust, { seg: 10 });
+      const T = a.part('turret', [0, 0.47, 0]); T.box(-0.08, 0, 0, 0.36, 0.28, 0.42, M.iron, { b: 0.05 }); T.box(-0.18, 0.27, 0, 0.1, 0.03, 0.43, M.ironD, { b: 0 });
+      for (const s of [-0.13, 0, 0.13]) { const y = s ? 0.1 : 0.19; T.rod([0.05, y, s], [0.45, y + 0.25, s], 0.03, M.gun, { seg: 6 }); T.rod([0.4, y + 0.219, s], [0.5, y + 0.281, s], 0.045, M.ironD, { seg: 6 }); T.cone(0.5, y + 0.28, s, 0.025, 0.07, M.metal, { rz: -1.2, seg: 4 }); }
+      for (const s of [-1, 1]) T.cyl(-0.14, 0.08, s * 0.27, 0.085, 0.13, M.ironD, { axis: 'z', seg: 8 });
+      T.ball(0.1, 0.2, 0, 0.04, M.redG, { seg: 6, rows: 4 }); T.box(0.06, 0.28, 0, 0.012, 0.04, 0.3, M.orange, { b: 0 });
+      a.muzzle = [0.48, 0.88];
+    },
+    e_tesla(a, S, K) { // Arc Pylon
+      S.box(0, 0.06, 0, 0.78, 0.18, 0.78, M.ironD, { b: 0.07 }); S.cyl(0, 0.24, 0, 0.27, 0.18, M.rust, { seg: 10 }); S.cyl(0, 0.34, 0, 0.29, 0.03, M.gun, { seg: 10 });
+      for (const x of [-0.3, 0.3]) for (const z of [-0.3, 0.3]) S.cone(x, 0.24, z, 0.04, 0.2, M.metal, { seg: 4 });
+      for (const s of [-1, 1]) { S.box(s * 0.375, 0.16, 0, 0.012, 0.07, 0.3, M.orange, { b: 0 }); }
+      S.cyl(0, 0.42, 0, 0.08, 1.0, M.concL, { seg: 8 });
+      for (let i = 0; i < 6; i++) S.cyl(0, 0.55 + i * 0.14, 0, 0.25 - i * 0.023, 0.05, M.copper, { seg: 10 });
+      S.ball(0, 1.6, 0, 0.19, M.metal, { seg: 12, rows: 8 }); S.cyl(0, 1.58, 0, 0.215, 0.03, M.ironD, { seg: 12 });
+      for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + 0.78, c = Math.cos(an), s = Math.sin(an); S.rod([c * 0.32, 0.2, s * 0.32], [c * 0.2, 1.15, s * 0.2], 0.026, M.gun, { seg: 5 }); S.cone(c * 0.2, 1.15, s * 0.2, 0.04, 0.2, M.metal, { seg: 4 }); S.ball(c * 0.2, 1.37, s * 0.2, 0.03, M.cyan, { seg: 6, rows: 4 }); }
+      a.muzzle = [0, 1.6];
+    },
+    e_bunker(a, S, K) { // Trench Bunker
+      S.prism([[-0.9, -0.65], [-0.6, -0.88], [0.6, -0.88], [0.9, -0.65], [0.9, 0.65], [0.6, 0.85], [-0.6, 0.85], [-0.9, 0.65]], 0.06, 0.45, M.concD, { tx: 0.78 });
+      S.prism([[-0.62, -0.57], [0.62, -0.57], [0.62, 0.57], [-0.62, 0.57]], 0.5, 0.14, M.ironD, { tx: 0.82 });
+      for (const x of [-0.42, 0, 0.42]) { S.box(x, 0.25, 0.7, 0.27, 0.11, 0.1, M.black); S.box(x, 0.265, 0.745, 0.2, 0.05, 0.02, M.orange, { b: 0 }); S.box(x, 0.355, 0.73, 0.33, 0.045, 0.14, M.ironD); S.cone(x, 0.4, 0.75, 0.025, 0.1, M.metal, { seg: 4 }); }
+      for (const z of [-0.3, 0.25]) for (const s of [-1, 1]) { S.box(s * 0.775, 0.25, z, 0.1, 0.1, 0.26, M.black); S.box(s * 0.82, 0.265, z, 0.02, 0.05, 0.18, M.orange, { b: 0 }); }
+      for (let i = 0; i < 10; i++) { const an = i * TAU / 10; S.cone(Math.cos(an) * 0.5, 0.64, Math.sin(an) * 0.5, 0.025, 0.14, M.metal, { seg: 4 }); }
+      S.box(0, 0.64, 0, 0.42, 0.05, 0.42, M.ironD); hatch(S, 0, 0.69, 0, 0.15); K.plaque(0, 0.34, 0.78, 0.09);
+      K.wire(-0.95, -0.95, 0.95, -0.95, 0.06, 0.15); K.wire(-0.95, -0.95, -0.95, 0.6, 0.06, 0.15); K.wire(0.95, -0.95, 0.95, 0.6, 0.06, 0.15);
+      eHedge(S, -0.5, 1.0, 0.07); eHedge(S, 0.5, 1.0, 0.07); K.flag(-0.4, 0.62, -0.3, 0.7);
+    },
+    e_reactor(a, S, K) { // Hellcore Reactor
+      K.block(0, 0.1, 2.5, 0.25, 2.3, M.iron);
+      for (const x of [-0.75, 0.75]) {
+        S.cyl(x, 0.45, -0.55, 0.62, 0.6, M.ironD, { r2: 0.45, seg: 14 }); S.cyl(x, 1.05, -0.55, 0.45, 0.58, M.ironD, { r2: 0.52, seg: 14 });
+        for (const y of [0.6, 1.0, 1.4]) S.cyl(x, y, -0.55, 0.56 - (y - 0.6) * 0.1, 0.04, M.rust, { seg: 14 });
+        for (let i = 0; i < 7; i++) { const an = i * TAU / 7; S.rod([x + Math.cos(an) * 0.6, 0.55, -0.55 + Math.sin(an) * 0.6], [x + Math.cos(an) * 0.47, 1.05, -0.55 + Math.sin(an) * 0.47], 0.014, M.orange, { seg: 3 }); S.rod([x + Math.cos(an) * 0.47, 1.05, -0.55 + Math.sin(an) * 0.47], [x + Math.cos(an) * 0.5, 1.6, -0.55 + Math.sin(an) * 0.5], 0.014, M.orange, { seg: 3 }); }
+        S.cyl(x, 1.63, -0.55, 0.55, 0.06, M.gun, { seg: 14 }); S.cyl(x, 1.69, -0.55, 0.46, 0.01, M.black, { seg: 14 }); S.cyl(x, 1.7, -0.55, 0.3, 0.01, M.orange, { seg: 12 }); S.cyl(x, 1.705, -0.55, 0.2, 0.01, M.warm, { seg: 10 });
+        for (let i = 0; i < 8; i++) { const an = i * TAU / 8; S.cone(x + Math.cos(an) * 0.54, 1.67, -0.55 + Math.sin(an) * 0.54, 0.03, 0.18, M.metal, { seg: 4 }); }
+      }
+      S.box(0, 0.45, 0.45, 1.3, 0.5, 0.9, M.ironD, { b: 0.08 }); S.ball(0, 0.95, 0.45, 0.45, M.rust, { half: true, sy: 0.9, seg: 14, rows: 6 });
+      for (let i = 0; i < 6; i++) { const th = i * Math.PI / 3; S.rod([Math.cos(th) * 0.45, 0.95, 0.45 + Math.sin(th) * 0.45], [0, 1.35, 0.45], 0.014, M.ironD, { seg: 4 }); }
+      S.ball(0, 1.1, 0.84, 0.11, M.green, { sz: 0.35, seg: 8, rows: 6 }); K.windows(0, 0.55, 0.91, 4, 0.26, M.green, 0.16, 0.1);
+      K.pipe([-0.6, 0.65, 0.45], [-0.95, 0.5, -0.05], 0.08, M.copper); K.pipe([0.6, 0.65, 0.45], [0.95, 0.5, -0.05], 0.08, M.copper);
+      eDrums(S, -1.2, 0.8, 5); eDrums(S, 0.85, 0.8, 5); K.emblem(0, 0.09, 1.2, 0.17);
+    },
+    e_vats(a, S, K) { // Replication Vats
+      K.block(0, 0, 1.6, 0.28, 2.6, M.ironD);
+      for (const z of [-0.65, 0.62]) {
+        S.cyl(0, 0.4, z, 0.5, 0.7, M.green, { seg: 16 }); S.cyl(0, 0.4, z, 0.6, 0.1, M.ironD, { seg: 16 }); S.cyl(0, 1.06, z, 0.58, 0.06, M.gun, { seg: 16 });
+        for (let i = 0; i < 8; i++) { const an = i * TAU / 8; S.rod([Math.cos(an) * 0.55, 0.5, z + Math.sin(an) * 0.55], [Math.cos(an) * 0.55, 1.1, z + Math.sin(an) * 0.55], 0.02, M.ironD, { seg: 4 }); S.cone(Math.cos(an) * 0.55, 1.1, z + Math.sin(an) * 0.55, 0.03, 0.12, M.metal, { seg: 4 }); }
+        for (let i = 0; i < 3; i++) S.ico(-0.18 + i * 0.18, 1.12, z + (i - 1) * 0.1, 0.1, ECOAL, { sy: 0.45, rx: i });
+      }
+      K.pipe([0.68, 0.45, -1.0], [0.68, 1.2, -0.65], 0.08); K.pipe([0.68, 1.2, -0.65], [0.68, 1.2, 0.6], 0.08); K.pipe([0.68, 1.2, 0.6], [0.3, 0.95, 0.6], 0.07, M.copper);
+      K.windows(0, 0.15, 1.31, 4, 0.28, M.green); K.flag(-0.7, 0.36, -1.15, 0.9); for (const x of [-0.5, 0.5]) eSkullStake(S, x, 1.42, 0.3);
+    },
+    e_super_shield(a, S, K) { // Ironhide Projector
+      K.block(0, 0, 2.6, 0.32, 2.5, M.iron);
+      for (const [x, z] of [[-1.0, -0.95], [1.0, -0.95], [-1.0, 0.95], [1.0, 0.95]]) {
+        S.box(x, 0.4, z, 0.4, 0.45, 0.4, M.rust, { b: 0.07 }); S.cone(x, 0.85, z, 0.16, 0.75, M.ironD, { seg: 6 }); S.ball(x, 1.55, z, 0.07, M.orange, { seg: 6, rows: 4 }); S.cyl(x, 1.0, z, 0.17, 0.04, M.gun, { seg: 6 });
+        S.rod([x, 1.3, z], [x * 0.35, 1.0, z * 0.35], 0.009, M.gun, { seg: 3 });
+      }
+      S.cyl(0, 0.4, 0, 0.8, 0.3, M.ironD, { seg: 24 });
+      const dm = mat('#5a3a1e', 0.4, 0.85, 0.1, 0, 4);
+      S.ball(0, 0.7, 0, 0.7, dm, { half: true, sy: 1.15, seg: 22, rows: 10 });
+      for (let i = 0; i < 8; i++) { const th = i * Math.PI / 4; let p = [Math.cos(th) * 0.72, 0.7, Math.sin(th) * 0.72]; for (let j = 1; j <= 3; j++) { const ph = j * Math.PI / 6, q = [Math.cos(th) * 0.72 * Math.cos(ph), 0.7 + 0.82 * Math.sin(ph), Math.sin(th) * 0.72 * Math.cos(ph)]; S.rod(p, q, 0.022, M.gun, { seg: 4 }); p = q; } }
+      S.cyl(0, 1.12, 0, 0.62, 0.04, M.gun, { seg: 20, r2: 0.62 }); S.ball(0, 1.55, 0, 0.12, M.orange, { seg: 8, rows: 6 });
+      K.door(0, 1.26, 0.45, 0.2, M.orange); K.emblem(0, 0.52, 1.0, 0.2);
+    },
+    e_super_comet(a, S, K) { // Skyfall Silo
+      K.block(0, 0, 2.6, 0.38, 2.5, M.iron);
+      S.cyl(0, 0.575, 0, 0.95, 0.07, M.ironD, { seg: 24 }); S.cyl(0, 0.645, 0, 0.74, 0.012, M.black, { seg: 24 }); S.cyl(0, 0.6, 0, 0.82, 0.05, M.gun, { seg: 24 });
+      for (let i = 0; i < 16; i++) { const an = i * TAU / 16; S.cone(Math.cos(an) * 0.93, 0.64, Math.sin(an) * 0.93, 0.03, 0.14, M.metal, { seg: 4 }); }
+      for (const s of [-1, 1]) { S.box(s * 1.0, 0.5, -0.35, 0.09, 0.85, 1.0, M.rust, { rz: s * 0.55 }); S.box(s * 1.22, 1.22, -0.35, 0.1, 0.09, 1.02, M.ironD, { rz: s * 0.55 }); S.rod([s * 0.75, 0.55, 0.45], [s * 0.3, 1.25, 0.1], 0.04, M.ironD, { seg: 5 }); }
+      const bm = mat('#2c2d30', 0.55, 0.6, 0, 0, 4);
+      S.cyl(0, 0.6, 0, 0.27, 1.0, bm, { seg: 14 }); S.cyl(0, 1.12, 0, 0.275, 0.1, M.rust, { seg: 14 }); S.cyl(0, 1.36, 0, 0.274, 0.04, M.redG, { seg: 14 }); S.cyl(0, 1.6, 0, 0.27, 0.5, M.red, { r2: 0.01, seg: 14 });
+      for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + 0.78; S.box(Math.cos(an) * 0.34, 0.6, Math.sin(an) * 0.34, 0.2, 0.36, 0.025, M.ironD, { ry: -an }); }
+      K.plaque(0, 0.92, 0.26, 0.09);
+      S.box(0.95, 0.46, 0.9, 0.45, 0.3, 0.4, M.rust, { b: 0.05 }); K.windows(0.95, 0.58, 1.11, 2, 0.17, M.orange); eDrums(S, -1.2, 0.85, 4);
+      for (const x of [-1.2, 1.2]) for (const z of [-1.1]) { S.rod([x - 0.08, 0.08, z], [x - 0.04, 1.5, z], 0.025, M.ironD, { seg: 4 }); S.rod([x + 0.08, 0.08, z], [x + 0.04, 1.5, z], 0.025, M.ironD, { seg: 4 }); for (let k = 1; k < 6; k++) S.rod([x - 0.08 + k * 0.01, 0.08 + k * 0.24, z], [x + 0.08 - k * 0.01, 0.2 + k * 0.24, z], 0.008, M.gun, { seg: 3 }); }
+    },
+  });
+
   function wallModel(a, S, iron) {
-    if (iron) { // tall riveted slab with a spike crown
-      S.box(0, 0, 0, 0.6, 0.66, 0.6, M.ironD, { b: 0.03 }); S.box(0, 0.66, 0, 0.68, 0.09, 0.68, M.iron); S.box(0, 0.75, 0, 0.3, 0.1, 0.3, M.ironD); S.box(0, 0.85, 0, 0.22, 0.02, 0.4, M.team);
-      for (const x of [-1, 1]) for (const z of [-1, 1]) S.cone(x * 0.25, 0.75, z * 0.25, 0.06, 0.24, M.metal, { seg: 4 });
-      for (const s of [-1, 1]) { rivets(S, -0.2, 0.2, 0.5, s * 0.31, 0.13); S.box(0, 0.16, s * 0.3, 0.22, 0.17, 0.02, M.orange, { b: 0 }); for (const x of [-0.06, 0, 0.06]) S.box(x, 0.15, s * 0.315, 0.022, 0.19, 0.014, M.ironD, { b: 0 }); }
+    if (iron) { const K0 = kit(S); // tall riveted slab pillar: battered footing, plated shaft, glowing slit, skull plate and a spike crown
+      S.box(0, 0, 0, 0.66, 0.14, 0.66, M.concD, { b: 0.02 }); S.box(0, 0.12, 0, 0.58, 0.56, 0.58, M.ironD, { b: 0.03 }); S.box(0, 0.4, 0, 0.62, 0.05, 0.62, M.rust, { b: 0 });
+      S.box(0, 0.66, 0, 0.68, 0.09, 0.68, M.iron, { b: 0.015 }); S.box(0, 0.75, 0, 0.3, 0.1, 0.3, M.ironD);
+      for (const x of [-1, 1]) for (const z of [-1, 1]) { S.cone(x * 0.27, 0.75, z * 0.27, 0.055, 0.26, M.metal, { seg: 4 }); S.box(x * 0.3, 0.12, z * 0.3, 0.07, 0.54, 0.07, M.iron, { b: 0 }); }
+      S.cone(0, 0.85, 0, 0.07, 0.3, M.metal, { seg: 5 }); S.ball(0, 0.9, 0, 0.045, M.orange, { seg: 6, rows: 4 });
+      for (const s of [-1, 1]) { rivets(S, -0.22, 0.22, 0.58, s * 0.295, 0.11); S.box(0, 0.2, s * 0.296, 0.06, 0.2, 0.012, M.orange, { b: 0 }); S.box(0, 0.2, s * 0.3, 0.16, 0.24, 0.01, M.black, { b: 0 }); S.box(s * 0.296, 0.2, 0, 0.012, 0.2, 0.06, M.orange, { b: 0 }); }
+      K0.plaque(0, 0.43, 0.3, 0.07); S.box(0.0, 0.8, 0, 0.18, 0.02, 0.3, M.team, { b: 0 });
       return;
     }
-    const oct = [[-0.3, -0.14], [-0.14, -0.3], [0.14, -0.3], [0.3, -0.14], [0.3, 0.14], [0.14, 0.3], [-0.14, 0.3], [-0.3, 0.14]];
-    S.prism(oct, 0, 0.3, M.steelL, { tx: 0.82 }); S.prism(oct, 0.3, 0.06, M.cyan, { tx: 0.66 }); S.prism(oct, 0.36, 0.2, M.steelL, { tx: 0.45 }); S.box(0, 0.56, 0, 0.16, 0.04, 0.22, M.team);
+    vbWallPost(S);
   }
   function wallArm(a, S, iron) {
-    if (iron) {
-      S.box(0.34, 0, 0, 0.34, 0.52, 0.36, M.ironD, { b: 0.012 }); S.box(0.34, 0.52, 0, 0.34, 0.07, 0.44, M.iron);
-      for (const x of [0.23, 0.34, 0.45]) S.cone(x, 0.59, 0, 0.04, 0.18, M.metal, { seg: 4 });
-      for (const s of [-1, 1]) S.box(0.34, 0.32, s * 0.19, 0.34, 0.045, 0.02, M.rust, { b: 0 });
+    if (iron) { // plated curtain segment: sloped slab with riveted seams, a spike row and razor wire strand
+      S.box(0.34, 0, 0, 0.34, 0.5, 0.36, M.ironD, { b: 0 }); S.box(0.34, 0.5, 0, 0.36, 0.06, 0.44, M.iron, { b: 0 });
+      for (let i = 0; i < 4; i++) S.cone(0.2 + i * 0.09, 0.56, 0, 0.032, 0.17, M.metal, { seg: 4 });
+      for (const s of [-1, 1]) { S.box(0.34, 0.3, s * 0.185, 0.34, 0.04, 0.012, M.rust, { b: 0 }); S.box(0.34, 0.12, s * 0.185, 0.34, 0.025, 0.012, M.black, { b: 0 }); for (const x of [0.22, 0.34, 0.46]) S.box(x, 0.05, s * 0.185, 0.02, 0.42, 0.012, M.black, { b: 0 }); S.rod([0.2, 0.62, s * 0.2], [0.48, 0.6, s * 0.2], 0.007, M.metal, { seg: 3 }); }
+      S.box(0.34, 0.2, 0.185, 0.07, 0.025, 0.01, M.orange, { b: 0 });
       return;
     }
-    S.prism([[0.17, -0.2], [0.51, -0.2], [0.51, 0.2], [0.17, 0.2]], 0, 0.3, M.steelL, { tx: 1, tz: 0.45 });
-    S.box(0.34, 0.3, 0, 0.34, 0.055, 0.1, M.cyan, { b: 0 }); S.box(0.34, 0.355, 0, 0.34, 0.03, 0.13, M.steelL);
+    vbWallArm(S);
   }
 
   // ---------------------------------------------------------------- scenery, props, debris
@@ -1570,8 +1862,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
     bush(a, S) { crown(a, 0.13, 0.2, 14, 17, false); },
     ruin(a, S) {
       const br = M.brick, c = M.concD;
-      for (let i = 0; i < 6; i++) S.box(-0.4 + i * 0.16, 0, -0.34, 0.16, 0.14 + hash(i, 91) * 0.5 * (i < 3 ? 1 : 0.5), 0.09, br, { b: 0.008 });
-      for (let i = 0; i < 4; i++) S.box(-0.44, 0, -0.22 + i * 0.15, 0.09, 0.1 + hash(i, 92) * 0.35, 0.15, br, { b: 0.008 });
+      for (let i = 0; i < 6; i++) S.box(-0.4 + i * 0.16, 0, -0.34, 0.16, 0.14 + hash(i, 91) * 0.5 * (i < 3 ? 1 : 0.5), 0.09, br, { b: 0 });
+      for (let i = 0; i < 4; i++) S.box(-0.44, 0, -0.22 + i * 0.15, 0.09, 0.1 + hash(i, 92) * 0.35, 0.15, br, { b: 0 });
       S.box(-0.2, 0.3, -0.34, 0.12, 0.14, 0.1, M.black, { b: 0 });
       for (let i = 0; i < 26; i++) S.box((hash(i, 93) - 0.4) * 0.8, 0, (hash(i, 94) - 0.4) * 0.7, 0.03 + hash(i, 95) * 0.1, 0.02 + hash(i, 96) * 0.05, 0.03 + hash(i, 97) * 0.08, i % 3 ? c : br, { ry: i, rz: hash(i, 98) - 0.5 });
       S.rod([-0.36, 0.34, -0.3], [0.18, 0.04, 0.12], 0.022, M.bark); S.rod([0.1, 0.02, -0.1], [0.14, 0.3, -0.05], 0.006, M.rust, { seg: 4 });
@@ -1614,6 +1906,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   function dress(S, K, d, id) {
     const w = d.size[0], h = d.size[1];
     if (w < 2 || h < 2) return;
+    if (FAC === 'e') { emberDress(S, K, w, h); return; }
     let seed = 0; for (let i = 0; i < id.length; i++) seed = (seed * 31 + id.charCodeAt(i)) | 0;
     const R = (i) => hash(i, seed & 1023, 5);
     const x0 = w / 2 - 0.14, z0 = h / 2 - 0.1;
@@ -1622,6 +1915,16 @@ var MC = globalThis.MC || (globalThis.MC = {});
     for (const sx of [-1, 1]) { const x = sx * x0, z = -z0 + 0.05; S.rod([x, 0.07, z], [x, 0.85, z], 0.014, M.gun); S.box(x - sx * 0.04, 0.82, z + 0.02, 0.1, 0.07, 0.06, M.gun); S.box(x - sx * 0.04, 0.835, z + 0.053, 0.075, 0.042, 0.008, M.warm, { b: 0 }); }
     for (let i = 0; i < 5; i++) { const x = -x0 + R(i) * w * 0.8; S.rod([x, 0.1, h * 0.36], [x + (R(i + 9) - 0.5) * 0.5, 0.095, z0], 0.012, M.rubber, { seg: 4 }); }
     for (let i = 0; i < 18; i++) S.box((R(i + 20) - 0.5) * (w - 0.2), 0.08, (R(i + 40) < 0.5 ? -1 : 1) * (z0 - R(i + 60) * 0.1), 0.02 + R(i + 80) * 0.05, 0.015 + R(i + 90) * 0.03, 0.02 + R(i + 100) * 0.05, i & 1 ? M.concD : M.rust, { ry: i });
+  }
+
+  // Iron Dominion yard dressing: scrap heaps, hedgehog barricades, skull stakes and braziers instead of sandbags
+  function emberDress(S, K, w, h) {
+    const x0 = w / 2 - 0.16, z0 = h / 2 - 0.14;
+    eHeap(S, x0 - 0.3, -z0 + 0.28, 0.2, 4, w * 5 + h);
+    for (const sx of [-1, 1]) eHedge(S, sx * (x0 - 0.12), z0 - 0.02, 0.07);
+    for (const sx of [-1, 1]) eBrazier(S, sx * (x0 - 0.02), 0.07, -z0 + 0.1, 0.3);
+    for (let i = 0; i < 3; i++) eSkullStake(S, -x0 * 0.45 + i * x0 * 0.45 + (i === 1 ? 0.05 : 0), z0 + 0.02, 0.26 + (i & 1) * 0.1);
+    for (let i = 0; i < 6; i++) S.box((hash(i, w, 20) - 0.5) * (w - 0.3), 0.08, (hash(i, h, 40) < 0.5 ? -1 : 1) * (z0 - hash(i, 3, 60) * 0.1), 0.02 + hash(i, 1, 80) * 0.05, 0.015 + hash(i, 2, 90) * 0.03, 0.02 + hash(i, 5, 100) * 0.05, i & 1 ? M.concD : M.rust, { ry: i, b: 0 });
   }
 
   // ---------------------------------------------------------------- faction styling
@@ -1654,10 +1957,432 @@ var MC = globalThis.MC || (globalThis.MC = {});
   const VX = {
     hull: mat('#46525e', 0.5, 0.35, 0, 0, 9), hullD: mat('#2c353f', 0.52, 0.4, 0, 0, 9),
     dark: mat('#14181d', 0.5, 0.6, 0, 0, 4), plate: mat('#242b34', 0.45, 0.55, 0, 0, 4), tile: mat('#303a45', 0.65, 0.3, 0, 0, 5),
-    raw: mat('#6a7580', 0.38, 0.85, 0, 0, 4), soot: mat('#0b0b0c', 0.9, 0.1, 0, 0, 5), white: mat('#c9cdca', 0.6, 0.1, 0, 0, 5),
+    raw: mat('#6a7580', 0.38, 0.85, 0, 0, 4), soot: mat('#0b0b0c', 0.9, 0.1, 0, 0, 5), white: mat('#8e928c', 0.78, 0.1, 0, 0, 5),
     haz: mat('#cfa214', 0.6, 0.1, 0, 0, 5), orange: mat('#d8651a', 0.6, 0.1, 0, 0, 5), rope: mat('#a08a5a', 0.95, 0, 0, 0, 5),
   };
   const bk = (S, x, y, z, sx, sy, sz, m, o) => S.box(x, y, z, sx, sy, sz, m, Object.assign({ b: 0 }, o));
+  // VGB-BEGIN
+  // ---------------------------------------------------------------- Vanguard Pact buildings: dark armoured installations
+  // composite shells with raked shoulders, blast doors, sensor masts, hazard lighting, cable trunks, scorch and weather
+  const VB = {
+    slab: mat('#2a2d30', 0.95, 0.03, 0, 0, 2), slabL: mat('#3d4144', 0.94, 0.03, 0, 0, 2),
+    cyanD: mat('#1b8fb4', 0.4, 0, 0.85), redD: mat('#b3150a', 0.4, 0, 0.95), haz: mat('#8f7312', 0.7, 0.1, 0, 0, 5),
+    ammo: mat('#2c3126', 0.7, 0.3, 0, 0, 5), drum: mat('#34393f', 0.55, 0.6, 0, 0, 4), stain: mat('#17140f', 0.97, 0, 0, 0, 5),
+  };
+  const vbOct = (x, z, hx, hz, c) => [[x - hx + c, z - hz], [x + hx - c, z - hz], [x + hx, z - hz + c], [x + hx, z + hz - c], [x + hx - c, z + hz], [x - hx + c, z + hz], [x - hx, z + hz - c], [x - hx, z - hz + c]];
+  // armoured shell: plinth, battered lower wall, dark belt with light seam, raked shoulder, roof deck, panel seams
+  function vbShell(S, x, z, w, h, d, o) {
+    o = o || {};
+    const y = o.y == null ? 0.08 : o.y, c = o.c == null ? Math.min(w, d) * 0.13 : o.c, hx = w / 2, hz = d / 2, lo = h * 0.58, glow = o.glow || M.cyan;
+    S.prism(vbOct(x, z, hx + 0.05, hz + 0.05, c + 0.03), y - 0.02, 0.1, VX.dark);
+    S.prism(vbOct(x, z, hx, hz, c), y + 0.08, lo - 0.08, o.low || VX.hullD, { tx: (w - 0.07) / w, tz: (d - 0.07) / d });
+    S.prism(vbOct(x, z, hx - 0.035, hz - 0.035, c), y + lo, 0.04, VX.dark, { tx: 1.025, tz: 1.025 });
+    const sh = h - lo - 0.04, k = Math.min(w, d) * 0.16;
+    S.prism(vbOct(x, z, hx - 0.03, hz - 0.03, c), y + lo + 0.04, sh, o.up || VX.hull, { tx: (w - 0.06 - k) / (w - 0.06), tz: (d - 0.06 - k) / (d - 0.06) });
+    S.prism(vbOct(x, z, hx - 0.03 - k / 2, hz - 0.03 - k / 2, c * 0.8), y + h, 0.03, VX.hullD, { tx: 0.97, tz: 0.97 });
+    const rx = hx - 0.11 - k / 2, rz = hz - 0.11 - k / 2, ry = y + h + 0.03;
+    for (let i = 1; i < 3; i++) { bk(S, x - rx + i * rx * 2 / 3, ry, z, 0.01, 0.004, rz * 1.8, VX.soot); bk(S, x, ry, z - rz + i * rz * 2 / 3, rx * 1.8, 0.004, 0.01, VX.soot); }
+    for (let i = 0; i < 2; i++) S.prism(vbOct(x + (hash(i, 5, w * 9) - 0.5) * rx, z + (hash(i, 6, d * 9) - 0.5) * rz, 0.16 + hash(i, 7) * 0.14, 0.1 + hash(i, 8) * 0.1, 0.05), ry, 0.003, VB.stain);
+    if (o.crown) for (const sx of [-1, 1]) for (const sz of [-1, 1]) vbBlade(S, x + sx * (hx - c * 0.45 - 0.08), ry, z + sz * (hz - c * 0.45 - 0.08), 0.34, 0.2, 0.07, Math.atan2(sz, sx), 0.1, VX.hull);
+    if (o.gear) vbGear(S, x + o.gear[0], z + o.gear[1], o.gear[2], o.gear[3], ry, o.gear[4] || 5);
+    // light seam under the belt, broken into runs
+    const n = Math.max(2, Math.round(w / 0.55));
+    for (let i = 0; i < n; i++) { const sx = x - hx + (i + 0.5) * w / n; bk(S, sx, y + lo - 0.045, z + hz - 0.045, w / n * 0.62, 0.016, 0.03, glow); }
+    for (const s of [-1, 1]) bk(S, x + s * (hx - 0.045), y + lo - 0.045, z, 0.03, 0.016, d * 0.38, glow);
+    // panel seams on the lower wall
+    for (let i = 1; i < n; i++) bk(S, x - hx + i * w / n, y + 0.1, z + hz - 0.02, 0.012, lo - 0.18, 0.012, VX.soot);
+    // weathering: soot staining up from the plinth
+    for (let i = 0; i < n; i++) bk(S, x - hx + (i + 0.4) * w / n, y + 0.09, z + hz - 0.024, w / n * 0.4, 0.05 + hash(i, 7) * 0.11, 0.008, VB.stain);
+    return { top: y + h + 0.03, y, lo, hx, hz, front: z + hz };
+  }
+  // rooftop clutter: air handlers, hatches, pipe stubs scattered in a rectangle
+  function vbGear(S, x, z, w, d, y, n) {
+    for (let i = 0; i < n; i++) {
+      const px = x + (hash(i, 31, n) - 0.5) * w, pz = z + (hash(i, 32, n) - 0.5) * d, t = i % 3;
+      if (t === 0) { S.box(px, y, pz, 0.14, 0.06, 0.1, VX.plate, { b: 0, ry: hash(i, 33) * 0.4 }); bk(S, px, y + 0.06, pz, 0.1, 0.008, 0.07, VX.soot, { ry: hash(i, 33) * 0.4 }); }
+      else if (t === 1) { S.cyl(px, y, pz, 0.065, 0.03, VX.plate, { seg: 8 }); S.torus(px, y + 0.03, pz, 0.05, 0.008, VX.raw, { rx: Math.PI / 2, seg: 3, n: 8 }); bk(S, px, y + 0.03, pz, 0.09, 0.012, 0.02, VX.dark); }
+      else { S.cyl(px, y, pz, 0.025, 0.1, VX.raw, { seg: 6 }); S.cyl(px, y + 0.1, pz, 0.035, 0.02, VX.dark, { seg: 6 }); }
+    }
+  }
+  // a swept blade/fin: long axis along angle an, top raked forward
+  function vbBlade(S, x, y, z, len, h, wd, an, rake, m) {
+    const c = Math.cos(an), s = Math.sin(an), pts = [[-len / 2, -wd / 2], [len / 2, -wd / 2], [len / 2, wd / 2], [-len / 2, wd / 2]].map((p) => [x + p[0] * c - p[1] * s, z + p[0] * s + p[1] * c]);
+    S.prism(pts, y, h, m || VX.hullD, { tx: 0.1, tz: 0.55, dx: c * rake, dz: s * rake });
+  }
+  function vbChev(S, x, y, z, w, dp, ht) {
+    const n = Math.max(2, Math.round(w / 0.12));
+    for (let i = 0; i < n; i++) bk(S, x - w / 2 + (i + 0.5) * w / n, y, z, w / n, ht || 0.035, dp || 0.03, i & 1 ? VX.soot : VB.haz);
+  }
+  // heavy blast door set into the +z face at z
+  function vbDoor(S, x, z, w, h, glow, y0) {
+    y0 = y0 == null ? 0.08 : y0;
+    S.box(x, y0, z, w + 0.2, h + 0.1, 0.1, VX.plate, { b: 0 });
+    bk(S, x, y0, z + 0.045, w, h, 0.04, VX.soot);
+    for (let yy = y0 + 0.06; yy < y0 + h - 0.05; yy += 0.08) bk(S, x, yy, z + 0.068, w - 0.05, 0.022, 0.012, VX.dark);
+    bk(S, x, y0 + 0.01, z + 0.072, w - 0.1, 0.022, 0.012, glow || M.redG); bk(S, x, y0 + h * 0.5, z + 0.074, 0.016, h * 0.8, 0.012, VX.soot);
+    for (const s of [-1, 1]) { S.prism([[x + s * (w / 2 + 0.1) - 0.045, z + 0.03], [x + s * (w / 2 + 0.1) + 0.045, z + 0.03], [x + s * (w / 2 + 0.1) + 0.045, z + 0.13], [x + s * (w / 2 + 0.1) - 0.045, z + 0.13]], y0, h + 0.2, VX.hull, { tx: 0.8, tz: 0.4, dz: 0.02 }); bk(S, x + s * (w / 2 + 0.1), y0 + h * 0.55, z + 0.13, 0.02, 0.07, 0.012, M.redG); }
+    vbChev(S, x, y0 + h + 0.065, z + 0.052, w + 0.2, 0.025, 0.04);
+    const nf = Math.max(3, Math.round(w / 0.15)); for (let i = 0; i < nf; i++) S.cone(x - w / 2 + (i + 0.5) * w / nf, y0 + h - 0.1, z + 0.06, 0.028, 0.1 + (i & 1) * 0.04, VX.raw, { rx: Math.PI, seg: 3 });
+  }
+  function vbSlits(S, x, y, z, n, gap, w, m, h) { h = h || 0.04; for (let i = 0; i < n; i++) { const wx = x + (i - (n - 1) / 2) * gap; bk(S, wx, y - 0.012, z, w + 0.05, h + 0.024, 0.03, VX.soot); bk(S, wx, y, z + 0.016, w, h, 0.012, m || M.cyan); } }
+  function vbVents(S, x, y, z, n, w, d, glow) {
+    S.box(x, y, z, n * w + 0.04, 0.05, d, VX.dark, { b: 0.006 });
+    for (let i = 0; i < n; i++) { const vx = x + (i - (n - 1) / 2) * w; S.box(vx, y + 0.05, z, w * 0.6, 0.035, d - 0.04, VX.plate, { b: 0, rz: 0.18 }); }
+    if (glow) bk(S, x, y + 0.045, z, n * w * 0.9, 0.008, d - 0.05, glow);
+  }
+  // tapered lattice mast with yardarm, sensor pods and a red beacon
+  function vbMast(S, x, y, z, h, o) {
+    o = o || {};
+    for (const a of [-1, 1]) for (const b of [-1, 1]) S.rod([x + a * 0.065, y, z + b * 0.065], [x + a * 0.014, y + h, z + b * 0.014], 0.009, VX.dark, { seg: 3 });
+    for (const i of [1, 3]) { const k = i / 5, r = 0.065 - 0.051 * k; for (const a of [-1, 1]) { S.rod([x - r, y + h * k, z + a * r], [x + r, y + h * k, z + a * r], 0.005, VX.raw, { seg: 3 }); S.rod([x + a * r, y + h * k, z - r], [x + a * r, y + h * k, z + r], 0.005, VX.raw, { seg: 3 }); } }
+    S.rod([x - 0.17, y + h * 0.74, z], [x + 0.17, y + h * 0.74, z], 0.007, VX.dark, { seg: 4 }); bk(S, x - 0.17, y + h * 0.74 - 0.02, z, 0.04, 0.05, 0.03, VX.plate); bk(S, x + 0.17, y + h * 0.74 - 0.02, z, 0.04, 0.05, 0.03, VX.plate);
+    S.rod([x, y + h, z], [x + 0.01, y + h + 0.26, z], 0.006, VX.soot, { seg: 4 }); S.ball(x + 0.01, y + h + 0.27, z, 0.022, M.redG, { seg: 4, rows: 3 });
+    if (o.dish) vbDish(S, x + 0.06, y + h * 0.5, z + 0.09, o.dish, 0.5);
+  }
+  function vbDish(S, x, y, z, r, ry, tilt) {
+    const t = tilt == null ? 1.1 : tilt;
+    S.ball(x, y, z, r, VX.plate, { half: true, sy: 0.3, rz: -t, ry: ry || 0, seg: 12, rows: 5 });
+    S.rod([x, y, z], [x + Math.sin(t) * r * 1.0, y + Math.cos(t) * r * 1.0, z], 0.006, VX.raw, { seg: 3 }); S.ball(x + Math.sin(t) * r * 1.0, y + Math.cos(t) * r * 1.0, z, 0.016, M.cyan, { seg: 5, rows: 3 });
+  }
+  function vbCable(S, p, q, sag, r) {
+    let prev = p;
+    for (let i = 1; i <= 3; i++) { const k = i / 3, nx = [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k - Math.sin(k * Math.PI) * sag, p[2] + (q[2] - p[2]) * k]; S.rod(prev, nx, r || 0.011, VX.soot, { seg: 4 }); prev = nx; }
+    bk(S, p[0], p[1] - 0.02, p[2], 0.04, 0.05, 0.04, VX.plate); 
+  }
+  function vbPipe(S, a, b, r, m) { S.rod(a, b, r, m || VX.plate, { seg: 8 }); for (const p of [a, b]) S.cyl(p[0], p[1] - r * 0.4, p[2], r * 1.35, r * 0.8, VX.raw, { seg: 8 }); }
+  function vbLamp(S, x, z, h) { S.rod([x, 0.08, z], [x, 0.08 + h, z], 0.014, VX.dark, { seg: 5 }); bk(S, x, 0.08 + h, z, 0.1, 0.045, 0.07, VX.plate); bk(S, x + 0.001, 0.08 + h + 0.008, z + 0.036, 0.075, 0.028, 0.012, M.warm); }
+  function vbHelipad(S, x, y, z, r) {
+    S.cyl(x, y, z, r, 0.04, VX.dark, { seg: 10 }); S.torus(x, y + 0.045, z, r * 0.88, 0.012, M.redG, { rx: Math.PI / 2, seg: 3, n: 12 });
+    for (const s of [-1, 1]) bk(S, x + s * r * 0.2, y + 0.042, z, 0.035, 0.006, r * 0.7, VX.white); bk(S, x, y + 0.042, z, r * 0.42, 0.006, 0.035, VX.white);
+    for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + 0.78; bk(S, x + Math.cos(an) * r * 0.97, y + 0.03, z + Math.sin(an) * r * 0.97, 0.03, 0.03, 0.03, M.warm); }
+  }
+  // ground slab: dark ferrocrete with armoured curbs, corner anchors, expansion seams and burn scars
+  function vbPad(S, w, d) {
+    const a = w / 2 - 0.02, b = d / 2 - 0.02, c = Math.min(a, b) * 0.3;
+    S.prism(vbOct(0, 0, a, b, c), 0, 0.05, VB.slab, { tx: 0.985, tz: 0.985 });
+    S.prism(vbOct(0, 0, a - 0.07, b - 0.07, c - 0.03), 0.05, 0.016, VX.dark);
+    for (const s of [-1, 1]) { bk(S, 0, 0.05, s * (b - 0.03), (a - c) * 1.96, 0.028, 0.05, VX.plate); bk(S, s * (a - 0.03), 0.05, 0, 0.05, 0.028, (b - c) * 1.96, VX.plate); }
+    for (const s of [-1, 1]) { for (let i = 0; i < 2; i++) { bk(S, (i - 0.5) * (a - c) * 0.9, 0.078, s * (b - 0.03), (a - c) * 0.26, 0.006, 0.02, VB.cyanD); } }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const x = sx * (a - c * 0.55), z = sz * (b - c * 0.55);
+      bk(S, x, 0.05, z, c * 0.9, 0.035, 0.06, VX.plate, { ry: sx * sz * Math.PI / 4 }); bk(S, x + sx * c * 0.35, 0.082, z + sz * c * 0.35, 0.025, 0.025, 0.025, M.redG);
+    }
+    
+    for (let i = 0; i < 2; i++) S.prism(vbOct(((hash(i, 3) - 0.5) * a), (hash(i, 4) - 0.5) * b, 0.2 + hash(i, 5) * 0.15, 0.12 + hash(i, 6) * 0.1, 0.07), 0.067, 0.004, VB.stain);
+  }
+  // loose yard kit around a big building: ammunition, drums, floodlights, jersey blocks, cable runs, burn scars
+  function vbYard(S, w, h, seed) {
+    const R = (i) => hash(i, seed & 1023, 9), x0 = w / 2 - 0.2, z0 = h / 2 - 0.16;
+    for (let i = 0; i < 3; i++) bk(S, x0 - 0.12 - (i % 2) * 0.17, 0.08 + (i >> 1) * 0.085, z0 - 0.08 - (i >> 1) * 0.04, 0.15, 0.08, 0.1, i & 1 ? VB.ammo : VX.plate, { ry: R(i) * 0.5 });
+    for (let i = 0; i < 2; i++) { const bx = -x0 + 0.1 + i * 0.13, bz = -z0 + 0.08; S.cyl(bx, 0.07, bz, 0.055, 0.15, VB.drum, { seg: 6 }); bk(S, bx, 0.15, bz, 0.04, 0.01, 0.04, M.redG); }
+    vbLamp(S, -x0, z0, 0.62); vbLamp(S, x0, -z0, 0.62);
+    S.prism([[x0 - 0.12, z0 - 0.02], [x0 + 0.12, z0 - 0.02], [x0 + 0.12, z0 + 0.1], [x0 - 0.12, z0 + 0.1]], 0.07, 0.13, VB.slabL, { tx: 1, tz: 0.35, dz: -0.04 });
+    vbCable(S, [-x0, 0.09, z0 - 0.3], [-x0 + 0.3, 0.09, z0 - 0.02], 0.0, 0.01);
+    S.prism(vbOct((R(11) - 0.5) * w * 0.6, z0 + 0.02, 0.22, 0.12, 0.06), 0.075, 0.004, VB.stain);
+  }
+  // coolant/containment drum with a lit slot, ribs, cooling fan and conductor spikes
+  function vbReactor(a, S, x, z, r, h, fanSpeed) {
+    S.cyl(x, 0.07, z, r * 1.12, 0.1, VX.dark, { seg: 10 });
+    S.cyl(x, 0.17, z, r, h, VX.hullD, { r2: r * 0.86, seg: 10 });
+    for (let i = 0; i < 6; i++) { const an = i * TAU / 6 + 0.15; bk(S, x + Math.sin(an) * r * 0.95, 0.2, z + Math.cos(an) * r * 0.95, 0.03, h - 0.06, 0.04, VX.plate, { ry: an }); }
+    S.torus(x, 0.17 + h * 0.45, z, r * 0.94, 0.016, VX.dark, { rx: Math.PI / 2, seg: 3, n: 10 });
+    for (const k of [-0.5, 0, 0.5]) { const an = k * 0.62; bk(S, x + Math.sin(an) * r * 0.9, 0.27, z + Math.cos(an) * r * 0.9, 0.05, h * 0.6, 0.03, M.cyan, { ry: an }); }
+    S.cyl(x, 0.17 + h, z, r * 0.9, 0.05, VX.dark, { seg: 10 }); S.torus(x, 0.2 + h, z, r * 0.78, 0.03, VX.raw, { rx: Math.PI / 2, seg: 3, n: 8 });
+    const F = a.part('spin', [x, 0.22 + h, z], { speed: fanSpeed }); for (let i = 0; i < 4; i++) F.box(Math.cos(i * TAU / 4) * r * 0.36, 0, -Math.sin(i * TAU / 4) * r * 0.36, r * 0.62, 0.012, 0.07, VX.plate, { ry: i * TAU / 4, b: 0, rx: 0.3 }); F.cyl(0, -0.02, 0, 0.05, 0.06, VX.raw, { seg: 6 });
+    for (let i = 0; i < 2; i++) { const an = i * Math.PI + 0.5, c = Math.cos(an) * r * 0.82, s = Math.sin(an) * r * 0.82; S.rod([x + c, 0.2 + h, z + s], [x + c * 0.8, 0.2 + h + 0.34, z + s * 0.8], 0.016, VX.dark, { r2: 0.006, seg: 3 }); bk(S, x + c * 0.8, 0.2 + h + 0.34, z + s * 0.8, 0.036, 0.036, 0.036, M.cyan); }
+  }
+  // ribbed storage silo with a raked cap, ladder and level gauge
+  function vbSilo(S, x, z, r, h, y) {
+    S.cyl(x, y, z, r * 1.08, 0.12, VX.dark, { seg: 16 }); S.cyl(x, y + 0.12, z, r, h, VX.hullD, { seg: 16 });
+    for (const k of [0.2, 0.5, 0.8]) S.torus(x, y + 0.12 + h * k, z, r + 0.008, 0.02, VX.dark, { rx: Math.PI / 2, seg: 3, n: 10 });
+    S.cyl(x, y + 0.12 + h, z, r * 1.02, 0.04, VX.plate, { seg: 16 }); S.cyl(x, y + 0.16 + h, z, r * 0.94, r * 0.3, VX.hull, { r2: r * 0.28, seg: 16 }); S.cyl(x, y + 0.16 + h + r * 0.3, z, r * 0.22, 0.04, VX.raw, { seg: 8 });
+    for (const s of [-0.1, 0.1]) S.rod([x + r * 0.5 + s * 0.2, y + 0.12, z + r * 0.86], [x + r * 0.5 + s * 0.2, y + 0.12 + h, z + r * 0.86], 0.008, VX.raw, { seg: 3 });
+    for (let i = 0; i < 9; i++) bk(S, x + r * 0.5, y + 0.2 + i * h / 9.5, z + r * 0.86, 0.4 * r * 0.32, 0.007, 0.012, VX.raw);
+    bk(S, x - r * 0.35, y + 0.2, z + r * 0.94, 0.035, h * 0.75, 0.025, M.redG, { ry: -0.37 });
+  }
+  function vbStack(S, x, z, r, y, h) {
+    S.cyl(x, y, z, r * 1.3, 0.1, VX.dark, { seg: 10 }); S.cyl(x, y + 0.1, z, r, h, VX.hullD, { r2: r * 0.78, seg: 10 });
+    for (const k of [0.3, 0.6]) S.torus(x, y + 0.1 + h * k, z, r * (1 - 0.22 * k) + 0.006, 0.016, VX.dark, { rx: Math.PI / 2, seg: 3, n: 8 });
+    S.cyl(x, y + 0.1 + h, z, r * 0.86, 0.05, VX.plate, { seg: 10 }); S.torus(x, y + 0.16 + h, z, r * 0.62, 0.014, M.redG, { rx: Math.PI / 2, seg: 3, n: 8 }); S.cyl(x, y + 0.152 + h, z, r * 0.6, 0.004, VX.soot, { seg: 10 });
+    for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + 0.7; S.rod([x + Math.cos(an) * r * 0.9, y + 0.1 + h * 0.2, z + Math.sin(an) * r * 0.9], [x + Math.cos(an) * r * 0.55, y + 0.1 + h * 0.97, z + Math.sin(an) * r * 0.55], 0.008, VX.raw, { seg: 3 }); }
+  }
+  // rotating flat phased array on a pedestal (parts 'spin')
+  function vbArray(a, S, x, y, z, speed, w, h) {
+    S.box(x, y - 0.3, z, 0.12, 0.3, 0.12, VX.plate, { b: 0.01 }); S.cyl(x, y - 0.03, z, 0.1, 0.05, VX.raw, { seg: 8 });
+    const D = a.part('spin', [x, y, z], { speed });
+    D.box(0, 0.01, 0, 0.05, h, w, VX.plate, { b: 0.006 }); D.box(0.03, 0.04, 0, 0.012, h * 0.8, w * 0.9, VX.dark, { b: 0 });
+    for (let i = -3; i <= 3; i++) bk(D, 0.038, 0.04, i * w * 0.12, 0.006, h * 0.8, 0.014, VB.cyanD);
+    D.box(-0.06, h * 0.55, 0, 0.1, 0.05, w * 0.7, VX.hullD, { b: 0.006 }); D.rod([0, h * 0.3, 0], [0.2, h * 0.5, 0], 0.01, VX.raw, { seg: 3 }); D.ball(0.2, h * 0.5, 0, 0.026, M.cyan, { seg: 6, rows: 4 }); bk(D, -0.04, 0.0, 0, 0.04, 0.05, w * 0.35, VX.dark);
+    return D;
+  }
+  // point-defence twin cannon (static, scanning look)
+  function vbPD(S, x, y, z, an) {
+    S.cyl(x, y, z, 0.07, 0.05, VX.plate, { seg: 6 }); S.box(x, y + 0.05, z, 0.12, 0.07, 0.1, VX.hullD, { ry: an, b: 0 });
+    for (const s of [-1, 1]) S.cyl(x + Math.cos(an) * 0.11 - Math.sin(an) * s * 0.03, y + 0.085, z - Math.sin(an) * 0.11 + Math.cos(an) * s * 0.03, 0.011, 0.2, M.gun, { axis: 'x', seg: 4, ry: an });
+    bk(S, x, y + 0.125, z, 0.04, 0.02, 0.04, M.redG);
+  }
+
+  Object.assign(BUILD, {
+    m_hq(a, S, K) {
+      const B = vbShell(S, 0, 0.1, 2.45, 0.62, 2.05, { crown: true, gear: [-0.45, 0.45, 0.8, 0.5, 6] });
+      // raked command tier set back, with a slanted dark glazing band
+      S.prism(vbOct(-0.1, -0.3, 0.78, 0.52, 0.17), B.top, 0.42, VX.hullD, { tx: 0.78, tz: 0.7, dz: -0.05 });
+      S.box(-0.1, B.top + 0.09, 0.2, 1.1, 0.17, 0.035, M.glass, { rx: -0.34, b: 0 }); bk(S, -0.1, B.top + 0.27, 0.13, 1.1, 0.014, 0.03, M.cyan); bk(S, -0.1, B.top + 0.04, 0.2, 1.1, 0.012, 0.03, M.redG);
+      for (const s of [-1, 1]) vbBlade(S, -0.1 + s * 0.74, B.top + 0.03, -0.12, 0.5, 0.34, 0.07, Math.PI / 2 * 0.0 + (s > 0 ? 0.9 : -0.9) + Math.PI / 2, 0.1, VX.hull);
+      S.prism(vbOct(-0.1, -0.3, 0.6, 0.4, 0.15), B.top + 0.42, 0.04, VX.plate, { tx: 0.95, tz: 0.95 });
+      vbVents(S, -0.4, B.top + 0.46, -0.3, 4, 0.13, 0.26, M.orange); vbVents(S, 0.2, B.top + 0.46, -0.45, 2, 0.13, 0.2);
+      vbArray(a, S, 0.58, B.top + 0.88, -0.4, 1.1, 0.74, 0.3); S.box(0.58, B.top + 0.46, -0.4, 0.2, 0.42, 0.2, VX.hull, { b: 0.01 });
+      vbHelipad(S, 0.82, B.top - 0.02, 0.58, 0.4);
+      vbMast(S, -0.98, B.top - 0.02, 0.55, 1.35, { dish: 0.1 });
+      // corner bastions with point defence
+      for (const x of [-1.12, 1.12]) {
+        S.prism(vbOct(x, -0.82, 0.22, 0.28, 0.08), 0.08, 1.0, VX.hullD, { tx: 0.66, tz: 0.7 }); S.prism(vbOct(x, -0.82, 0.16, 0.2, 0.06), 1.08, 0.05, VX.plate);
+        bk(S, x, 0.55, -0.545, 0.14, 0.03, 0.02, M.redG); bk(S, x, 0.38, -0.545, 0.1, 0.016, 0.02, M.cyan); vbPD(S, x, 1.13, -0.82, x > 0 ? 0.6 : 2.5);
+        for (let i = 0; i < 5; i++) bk(S, x + (i - 2) * 0.07, 0.12, -0.52, 0.03, 0.5 + hash(i, 3) * 0.2, 0.012, VX.soot);
+      }
+      vbDoor(S, -0.15, 1.12, 0.64, 0.4, M.redG); vbSlits(S, -0.9, 0.46, 1.1, 3, 0.17, 0.1, M.cyan); vbSlits(S, 0.72, 0.46, 1.1, 3, 0.17, 0.1, M.cyan);
+      S.box(0, 0.1, 1.19, 1.9, 0.03, 0.03, M.team, { b: 0 });
+      vbCable(S, [-0.3, B.top, 0.1], [-0.9, B.top, 0.55], 0.0); vbCable(S, [0.2, B.top + 0.46, -0.15], [0.55, B.top + 0.46, -0.4], 0.04); vbCable(S, [1.12, 0.3, -0.5], [0.9, 0.09, 0.2], 0.05);
+      vbYard(S, 3, 3, 3);
+    },
+    m_power(a, S, K) {
+      for (const x of [-0.46, 0.46]) vbReactor(a, S, x, -0.12, 0.41, 0.58, x < 0 ? 5 : -5);
+      const B = vbShell(S, 0, 0.62, 1.0, 0.3, 0.48, { y: 0.07, c: 0.07 });
+      vbSlits(S, 0, 0.26, 0.865, 3, 0.2, 0.1, M.cyan); vbDoor(S, 0, 0.88, 0.2, 0.17, M.redG, 0.07);
+      vbPipe(S, [-0.46, 0.82, -0.42], [0.46, 0.82, -0.42], 0.05); vbPipe(S, [-0.46, 0.5, 0.26], [0, 0.45, 0.45], 0.035);
+      for (const s of [-1, 1]) { for (let i = 0; i < 4; i++) bk(S, s * 0.86, 0.2 + i * 0.04, -0.1, 0.05, 0.02, 0.4, VX.plate); bk(S, s * 0.86, 0.1, -0.3, 0.06, 0.3, 0.02, M.redG); }
+      vbChev(S, 0, 0.087, 0.97, 1.3, 0.04, 0.008); vbCable(S, [-0.46, 0.2, 0.25], [0, 0.35, 0.62], 0.02); vbMast(S, 0.7, B.top, 0.62, 0.55);
+      vbYard(S, 2, 2, 5);
+    },
+    m_refinery(a, S, K) {
+      const B = vbShell(S, -0.55, -0.55, 1.5, 0.66, 1.45, { y: 0.08, crown: true });
+      vbStack(S, -0.92, -0.75, 0.13, B.top, 0.6); vbStack(S, -0.35, -0.75, 0.13, B.top, 0.6);
+      vbVents(S, -0.7, B.top + 0.02, -0.12, 3, 0.14, 0.3, M.orange); vbVents(S, -0.1, B.top + 0.02, -0.25, 2, 0.14, 0.3);
+      vbSilo(S, 0.78, -0.65, 0.55, 0.86, 0.08);
+      S.rod([0.12, B.top + 0.2, -0.65], [0.42, 1.0, -0.65], 0.07, VX.plate, { seg: 6 }); bk(S, 0.27, B.top + 0.45, -0.65 + 0.07, 0.3, 0.012, 0.012, M.cyan, { rz: 0.5 });
+      vbPipe(S, [-0.9, B.top + 0.1, -0.2], [0.2, B.top + 0.1, -0.2], 0.04, VX.hullD);
+      // docking bay: grated deck, chevrons, ore stockpile
+      S.prism(vbOct(0.35, 0.8, 0.86, 0.5, 0.1), 0.07, 0.03, VX.dark); for (let i = 0; i < 9; i++) bk(S, -0.4 + i * 0.19, 0.103, 0.8, 0.02, 0.006, 0.94, VX.plate);
+      vbChev(S, 0.35, 0.108, 0.34, 1.7, 0.05, 0.008); vbChev(S, 0.35, 0.108, 1.27, 1.7, 0.05, 0.008);
+      for (let i = 0; i < 10; i++) S.ico(0.3 + hash(i, 61) * 1.0, 0.13 + hash(i, 62) * 0.06, 0.55 + hash(i, 63) * 0.55, 0.07 + hash(i, 64) * 0.05, i & 1 ? M.ore : M.ore2, { rx: i, ry: i * 2 });
+      vbSlits(S, -0.9, 0.42, 0.185, 3, 0.2, 0.12, M.cyan); vbDoor(S, -0.18, 0.18, 0.4, 0.3, M.orange);
+      for (const x of [-1.28, 1.25]) vbLamp(S, x, 1.2, 0.7);
+      vbMast(S, -1.2, B.top, 0.1, 0.5);
+      vbCable(S, [0.3, 0.8, -0.2], [0.5, 0.2, 0.2], 0.06); vbCable(S, [-0.4, 0.2, 0.18], [-0.2, 0.09, 0.5], 0.03);
+      vbYard(S, 3, 3, 9);
+    },
+    m_barracks(a, S, K) {
+      const B = vbShell(S, 0, -0.1, 1.55, 0.46, 1.15, { y: 0.07, gear: [0.0, -0.1, 0.5, 0.2, 3] });
+      S.prism(vbOct(0, -0.1, 0.62, 0.42, 0.14), B.top, 0.18, VX.hull, { tx: 0.78, tz: 0.7 }); S.prism(vbOct(0, -0.1, 0.46, 0.3, 0.1), B.top + 0.18, 0.03, VX.plate);
+      for (const x of [-0.3, 0.3]) { bk(S, x, B.top + 0.21, -0.1, 0.28, 0.02, 0.28, VX.dark); for (let i = 0; i < 4; i++) bk(S, x, B.top + 0.23, -0.2 + i * 0.07, 0.24, 0.01, 0.025, VX.plate); }
+      for (let i = 0; i < 5; i++) bk(S, -0.5 + i * 0.25, B.top + 0.09, 0.28, 0.025, 0.11, 0.012, i & 1 ? M.redG : VX.soot);
+      for (const s of [-1, 1]) { S.prism([[s * 0.8, -0.55], [s * 0.98, -0.5], [s * 0.98, 0.3], [s * 0.8, 0.35]], 0.08, 0.55, VX.hullD, { tx: 0.45, tz: 1, dx: -s * 0.1 }); bk(S, s * 0.89, 0.3, 0.38, 0.04, 0.03, 0.03, M.redG); }
+      vbDoor(S, 0, 0.5, 0.34, 0.3, M.redG, 0.07); vbSlits(S, -0.5, 0.28, 0.495, 2, 0.2, 0.12, M.cyan); vbSlits(S, 0.5, 0.28, 0.495, 2, 0.2, 0.12, M.cyan);
+      vbMast(S, 0.6, B.top, -0.45, 0.62); vbPD(S, -0.55, B.top, -0.42, 0.7); vbCable(S, [0.5, B.top, -0.4], [0.2, B.top + 0.2, -0.1], 0.03);
+      S.box(0, 0.07, 0.53, 1.2, 0.03, 0.03, M.team, { b: 0 }); vbYard(S, 2, 2, 13);
+    },
+    m_factory(a, S, K) {
+      const B = vbShell(S, 0, -0.4, 2.65, 0.85, 1.75, { y: 0.07, crown: true });
+      // sawtooth roof: vertical glazed face with cyan seam, raked armour on the other side
+      for (let i = 0; i < 4; i++) {
+        const x0 = -1.2 + i * 0.6; S.prism([[x0, -1.15], [x0 + 0.58, -1.15], [x0 + 0.58, 0.3], [x0, 0.3]], B.top, 0.24, VX.hull, { tx: 0.08, tz: 1, dx: -0.26 });
+        bk(S, x0 + 0.005, B.top + 0.02, -0.42, 0.012, 0.2, 1.4, M.cyan); bk(S, x0 + 0.3, B.top + 0.11, -0.42, 0.012, 0.012, 1.4, VX.soot);
+      }
+      vbStack(S, 1.15, -1.1, 0.12, B.top, 0.7);
+      vbMast(S, -1.15, B.top, -1.05, 0.62); vbVents(S, 0.0, B.top + 0.24, -1.0, 4, 0.16, 0.2, M.orange);
+      vbDoor(S, 0, 0.48, 1.2, 0.66, M.redG, 0.07);
+      // overhead gantry crane and welding arms framing the door
+      for (const x of [-0.85, 0.85]) { S.box(x, 0.08, 0.72, 0.09, 0.95, 0.09, VX.hull, { b: 0.008 }); bk(S, x, 0.35, 0.775, 0.03, 0.09, 0.012, M.redG); }
+      S.box(0, 1.0, 0.72, 1.85, 0.1, 0.12, VX.hull, { b: 0.01 }); S.box(0.3, 0.9, 0.72, 0.22, 0.1, 0.16, VX.plate, { b: 0.008 }); S.rod([0.3, 0.9, 0.72], [0.3, 0.55, 0.72], 0.008, VX.soot, { seg: 3 }); bk(S, 0.3, 0.5, 0.72, 0.1, 0.06, 0.1, VB.haz);
+      for (const s of [-1, 1]) { const x = s * 0.7; S.cyl(x, 0.08, 0.62, 0.05, 0.1, VX.plate, { seg: 8 }); S.rod([x, 0.18, 0.62], [x - s * 0.1, 0.52, 0.68], 0.025, VX.hullD); S.rod([x - s * 0.1, 0.52, 0.68], [x - s * 0.34, 0.4, 0.82], 0.02, VX.hullD); S.ball(x - s * 0.34, 0.4, 0.82, 0.022, M.orange, { seg: 6, rows: 4 }); }
+      for (const s of [-1, 1]) { S.prism(vbOct(s * 1.07, 0.58, 0.24, 0.16, 0.05), 0.07, 0.8, VX.hullD, { tx: 0.8, tz: 0.8 }); vbSlits(S, s * 1.07, 0.4, 0.745, 2, 0.15, 0.09, M.cyan); bk(S, s * 1.07, 0.7, 0.745, 0.38, 0.03, 0.01, M.team); }
+      S.prism(vbOct(0, 1.0, 0.65, 0.4, 0.08), 0.07, 0.025, VX.dark); vbChev(S, -0.72, 0.1, 1.0, 0.09, 0.8, 0.006); vbChev(S, 0.72, 0.1, 1.0, 0.09, 0.8, 0.006);
+      for (const x of [-1.25, 1.25]) vbLamp(S, x, 1.15, 0.7);
+      vbCable(S, [0.85, 0.5, 0.72], [1.07, 0.3, 0.9], 0.05); vbYard(S, 3, 3, 17);
+    },
+    m_radar(a, S, K) {
+      const B = vbShell(S, 0, 0.05, 1.6, 0.42, 1.4, { y: 0.07 });
+      for (const [x, z] of [[-0.45, -0.3], [0.45, -0.3], [-0.45, 0.42], [0.45, 0.42]]) vbHelipad(S, x, B.top - 0.01, z, 0.3);
+      S.prism(vbOct(0, 0.08, 0.17, 0.17, 0.05), B.top, 0.7, VX.hullD, { tx: 0.7, tz: 0.7 }); bk(S, 0, B.top + 0.35, 0.215, 0.07, 0.2, 0.012, M.cyan);
+      vbArray(a, S, 0, 1.54, 0.08, 1.6, 0.9, 0.46);
+      vbSlits(S, -0.4, 0.28, 0.76, 3, 0.17, 0.11, M.cyan); vbDoor(S, 0.4, 0.77, 0.26, 0.22, M.redG, 0.07); S.box(0, 0.07, 0.8, 1.2, 0.03, 0.03, M.team, { b: 0 });
+      vbMast(S, -0.72, B.top, -0.62, 0.8, { dish: 0.1 }); vbCable(S, [-0.6, B.top, -0.5], [-0.1, B.top + 0.1, -0.1], 0.05); vbYard(S, 2, 2, 21);
+    },
+    m_tech(a, S, K) {
+      const B = vbShell(S, 0, 0, 2.65, 0.46, 1.65, { y: 0.07, crown: true, gear: [-0.2, 0.55, 1.2, 0.3, 4] });
+      // containment ziggurat (left): stacked raked tiers with lit seams and a core
+      let y = B.top;
+      for (let i = 0; i < 3; i++) { const r = 0.55 - i * 0.14; S.prism(vbOct(-0.7, -0.1, r, r, r * 0.4), y, 0.2, i & 1 ? VX.hull : VX.hullD, { tx: 0.84, tz: 0.84 }); bk(S, -0.7, y + 0.01, -0.1 + r * 0.92, r * 1.0, 0.016, 0.03, M.cyan); y += 0.2; }
+      S.cyl(-0.7, y, -0.1, 0.12, 0.05, VX.plate, { seg: 8 }); S.ball(-0.7, y + 0.1, -0.1, 0.09, M.cyan, { seg: 8, rows: 6 });
+      for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + 0.78; S.rod([-0.7 + Math.cos(an) * 0.3, B.top + 0.2, -0.1 + Math.sin(an) * 0.3], [-0.7 + Math.cos(an) * 0.1, y + 0.1, -0.1 + Math.sin(an) * 0.1], 0.014, VX.dark, { seg: 4 }); }
+      // server stack (right)
+      S.prism(vbOct(0.7, -0.2, 0.45, 0.4, 0.1), B.top, 0.82, VX.hullD, { tx: 0.86, tz: 0.86 }); for (let i = 0; i < 4; i++) bk(S, 0.7, B.top + 0.14 + i * 0.17, 0.2, 0.7 - i * 0.01, 0.045, 0.02, i & 1 ? M.cyan : VB.cyanD, { rx: -0.1 });
+      S.box(0.7, B.top + 0.82, -0.2, 0.7, 0.06, 0.64, VX.plate, { b: 0.01 }); for (let i = 0; i < 6; i++) bk(S, 0.45 + i * 0.1, B.top + 0.88, -0.2, 0.03, 0.14, 0.5, VX.dark);
+      bk(S, 0.7, B.top + 0.8, 0.13, 0.8, 0.03, 0.02, M.team);
+      // specimen tubes
+      for (const z of [-0.55, 0.45]) { S.cyl(0.05, B.top, z, 0.1, 0.5, M.glass, { seg: 10 }); S.cyl(0.05, B.top + 0.02, z, 0.07, 0.44, M.violet, { seg: 8 }); S.cyl(0.05, B.top + 0.5, z, 0.12, 0.05, VX.plate, { seg: 10 }); S.cyl(0.05, B.top - 0.01, z, 0.12, 0.05, VX.plate, { seg: 10 }); }
+      vbDoor(S, 0.15, 0.83, 0.4, 0.3, M.redG, 0.07); vbSlits(S, -0.9, 0.3, 0.815, 3, 0.19, 0.11, M.cyan); vbSlits(S, 1.05, 0.3, 0.815, 2, 0.19, 0.11, M.cyan);
+      vbMast(S, 1.1, B.top, -0.55, 0.6, { dish: 0.09 }); vbCable(S, [-0.4, B.top, -0.4], [0.3, B.top + 0.05, -0.4], 0.04); vbYard(S, 3, 2, 25);
+    },
+    m_depot(a, S, K) {
+      S.prism(vbOct(0, 0, 1.12, 1.12, 0.22), 0.0, 0.06, VB.slab, { tx: 0.985 }); S.prism(vbOct(0, 0, 0.95, 1.0, 0.18), 0.06, 0.02, VX.dark);
+      for (let i = 0; i < 12; i++) bk(S, -0.88 + i * 0.16, 0.082, 0.0, 0.02, 0.006, 1.7, VX.plate);
+      vbChev(S, 0, 0.09, -1.02, 2.1, 0.06, 0.008); vbChev(S, 0, 0.09, 1.02, 2.1, 0.06, 0.008); for (const s of [-1, 1]) S.box(s * 0.8, 0.08, 0, 0.02, 0.02, 1.9, M.cyan, { b: 0 });
+      for (const z of [-0.5, 0.5]) {
+        for (const s of [-1, 1]) { S.prism(vbOct(s * 0.96, z, 0.1, 0.1, 0.03), 0.08, 1.0, VX.hull, { tx: 0.8, tz: 0.8 }); bk(S, s * 0.96, 0.4, z + 0.1, 0.03, 0.2, 0.012, M.redG); }
+        S.box(0, 1.0, z, 2.06, 0.12, 0.16, VX.hull, { b: 0.01 }); bk(S, 0, 0.99, z, 1.9, 0.012, 0.1, M.cyan);
+        for (let i = 0; i < 3; i++) { const x = -0.5 + i * 0.5; S.rod([x, 1.0, z], [x + (i - 1) * 0.12, 0.58, z + (z > 0 ? -0.1 : 0.1)], 0.022, VX.hullD); S.rod([x + (i - 1) * 0.12, 0.58, z + (z > 0 ? -0.1 : 0.1)], [x + (i - 1) * 0.2, 0.34, z + (z > 0 ? -0.14 : 0.14)], 0.016, VX.hullD); S.ball(x + (i - 1) * 0.2, 0.33, z + (z > 0 ? -0.14 : 0.14), 0.02, M.orange, { seg: 6, rows: 4 }); }
+      }
+      const B = vbShell(S, 0, -1.2, 2.1, 0.36, 0.3, { y: 0.07, c: 0.05 }); vbSlits(S, 0, 0.26, -1.03, 5, 0.3, 0.14, M.cyan, 0.035);
+      vbMast(S, 0.9, B.top, -1.2, 0.55); S.box(0.2, 0.08, -0.15, 0.16, 0.34, 0.16, VX.plate, { b: 0.01 });
+      for (const s of [-1, 1]) vbLamp(S, s * 1.18, 1.05, 0.62);
+      S.cyl(-1.1, 0.07, 0.3, 0.17, 0.5, VB.drum, { axis: 'z', seg: 10 }); S.torus(-1.1, 0.24, 0.3, 0.171, 0.01, M.redG, { rx: 0, seg: 3, n: 8 });
+      vbCable(S, [0.2, 0.3, -0.2], [0.5, 0.09, 0.2], 0.04); vbYard(S, 2.8, 2.8, 29);
+    },
+    m_shipyard(a, S, K) {
+      S.box(0, -0.3, -1.0, 2.8, 0.55, 0.9, VB.slab, { b: 0.01 }); for (const x of [-1.15, 1.15]) S.box(x, -0.3, 0.4, 0.45, 0.5, 2.0, VB.slab, { b: 0.01 });
+      for (const x of [-1.15, 1.15]) { S.box(x, 0.2, 0.4, 0.47, 0.03, 2.02, VX.dark, { b: 0.006 }); vbChev(S, x, 0.231, 0.78, 0.4, 0.14, 0.008); for (const z of [-0.2, 0.45, 1.1]) { S.cyl(x + (x > 0 ? 0.17 : -0.17), 0.23, z, 0.04, 0.07, VX.plate, { seg: 6 }); bk(S, x + (x > 0 ? 0.17 : -0.17), 0.31, z, 0.03, 0.02, 0.03, M.redG); } }
+      vbChev(S, 0, 0.255, -0.57, 2.6, 0.05, 0.008);
+      const B = vbShell(S, -0.65, -1.08, 1.1, 0.6, 0.6, { y: 0.25, c: 0.07 }); vbSlits(S, -0.65, 0.55, -0.775, 4, 0.2, 0.12, M.cyan); bk(S, -0.65, 0.4, -0.765, 0.9, 0.03, 0.01, M.team);
+      vbMast(S, -1.0, B.top, -1.1, 0.6, { dish: 0.1 }); vbPD(S, -0.35, B.top, -1.05, 0.9);
+      for (const x of [0.35, 1.2]) { S.prism(vbOct(x, -0.9, 0.09, 0.09, 0.025), 0.25, 1.12, VX.hull, { tx: 0.8, tz: 0.8 }); bk(S, x, 0.9, -0.805, 0.03, 0.3, 0.012, M.redG); }
+      S.box(0.77, 1.35, -0.9, 1.1, 0.12, 0.2, VX.hull, { b: 0.01 }); S.box(0.55, 1.26, -0.9, 0.2, 0.1, 0.16, VX.plate, { b: 0.008 }); S.rod([0.55, 1.26, -0.9], [0.55, 0.62, -0.9], 0.008, VX.soot, { seg: 3 }); bk(S, 0.55, 0.55, -0.9, 0.12, 0.08, 0.1, VB.haz);
+      for (const x of [-1.15, 1.15]) vbLamp(S, x * 0.98, 1.28, 0.6);
+      vbCable(S, [0.35, 0.8, -0.8], [-0.2, 0.25, -0.7], 0.12); vbYard(S, 2.8, 1.6, 33);
+    },
+  });
+
+  // ---------------------------------------------------------------- Vanguard walls: raked dark blocks with a lit seam
+  function vbWallPost(S) {
+    const oct = vbOct(0, 0, 0.3, 0.3, 0.12);
+    S.prism(oct, 0, 0.12, VX.dark, { tx: 1.04 }); S.prism(oct, 0.12, 0.3, VX.hullD, { tx: 0.86 }); S.prism(oct, 0.42, 0.05, VX.plate, { tx: 0.88 }); S.prism(oct, 0.47, 0.12, VX.hull, { tx: 0.5 });
+    for (let i = 0; i < 4; i++) { const an = i * Math.PI / 2 + Math.PI / 4; bk(S, Math.cos(an) * 0.255, 0.3, Math.sin(an) * 0.255, 0.1, 0.012, 0.03, M.cyan, { ry: -an }); }
+    S.cone(0, 0.59, 0, 0.04, 0.12, VX.raw, { seg: 4 }); S.box(0, 0.5, 0, 0.12, 0.03, 0.2, M.team, { b: 0 });
+  }
+  function vbWallArm(S) {
+    S.prism([[0.17, -0.2], [0.51, -0.2], [0.51, 0.2], [0.17, 0.2]], 0, 0.14, VX.dark, { tx: 1, tz: 1.04 }); S.prism([[0.17, -0.19], [0.51, -0.19], [0.51, 0.19], [0.17, 0.19]], 0.14, 0.2, VX.hullD, { tx: 1, tz: 0.5 });
+    bk(S, 0.34, 0.2, 0.0, 0.3, 0.012, 0.012, M.cyan, { b: 0 }); bk(S, 0.34, 0.3, 0.12, 0.3, 0.008, 0.02, VX.soot); bk(S, 0.34, 0.3, -0.12, 0.3, 0.008, 0.02, VX.soot);
+    for (const s of [-1, 1]) vbChev(S, 0.34, 0.1, s * 0.205, 0.3, 0.01, 0.03);
+  }
+  // ---------------------------------------------------------------- Vanguard defences
+  Object.assign(BUILD, {
+    m_turret(a, S, K) {
+      S.prism(vbOct(0, 0, 0.42, 0.42, 0.14), 0.05, 0.2, VX.hullD, { tx: 0.86 }); S.prism(vbOct(0, 0, 0.36, 0.36, 0.12), 0.25, 0.04, VX.dark);
+      for (let i = 0; i < 4; i++) { const an = i * Math.PI / 2 + Math.PI / 4; bk(S, Math.cos(an) * 0.34, 0.2, Math.sin(an) * 0.34, 0.12, 0.012, 0.03, M.cyan, { ry: -an }); }
+      S.cyl(0, 0.29, 0, 0.27, 0.05, VX.plate, { seg: 12 });
+      const T = a.part('turret', [0, 0.34, 0]);
+      T.prism([[-0.24, -0.2], [0.04, -0.23], [0.24, -0.1], [0.24, 0.1], [0.04, 0.23], [-0.24, 0.2]], 0, 0.14, VX.hull, { tx: 0.72, tz: 0.7 });
+      T.prism([[0.12, -0.14], [0.3, -0.09], [0.3, 0.09], [0.12, 0.14]], 0.02, 0.11, VX.plate, { tx: 0.7 });
+      for (const s of [-1, 1]) { T.cyl(0.45, 0.07, s * 0.06, 0.018, 0.34, M.gun, { axis: 'x', seg: 6 }); T.cyl(0.36, 0.07, s * 0.06, 0.03, 0.12, VX.plate, { axis: 'x', seg: 6 }); T.cyl(0.62, 0.07, s * 0.06, 0.026, 0.045, VX.dark, { axis: 'x', seg: 6 }); bk(T, -0.05, 0.14, s * 0.17, 0.2, 0.025, 0.03, VX.hullD, { rx: s * 0.5 }); }
+      bk(T, 0.3, 0.1, 0, 0.01, 0.025, 0.1, M.redG); bk(T, -0.1, 0.12, 0, 0.14, 0.012, 0.18, M.team);
+      T.rod([-0.12, 0.14, -0.1], [-0.18, 0.4, -0.1], 0.006, VX.soot, { seg: 4 }); T.ball(-0.18, 0.41, -0.1, 0.014, M.redG, { seg: 5, rows: 3 });
+      a.muzzle = [0.66, 0.41];
+    },
+    m_aa(a, S, K) {
+      S.prism(vbOct(0, 0, 0.4, 0.4, 0.13), 0.05, 0.22, VX.hullD, { tx: 0.86 }); S.prism(vbOct(0, 0, 0.35, 0.35, 0.12), 0.27, 0.03, VX.dark); vbChev(S, 0, 0.1, 0.4, 0.5, 0.02, 0.03);
+      S.cyl(0, 0.3, 0, 0.16, 0.26, VX.plate, { seg: 10 }); bk(S, 0.14, 0.4, 0.0, 0.015, 0.1, 0.012, M.cyan);
+      const T = a.part('turret', [0, 0.58, 0]); T.prism([[-0.16, -0.14], [0.14, -0.14], [0.14, 0.14], [-0.16, 0.14]], -0.04, 0.17, VX.hullD, { tx: 0.75 });
+      for (const s of [-1, 1]) { T.prism([[-0.14, s * 0.22 - 0.1], [0.3, s * 0.22 - 0.1], [0.3, s * 0.22 + 0.1], [-0.14, s * 0.22 + 0.1]], 0.0, 0.22, VX.hull, { tx: 0.95, tz: 0.9, rx: 0 }); for (const q of [-0.055, 0.055]) for (const y of [0.06, 0.15]) { T.cyl(0.31, y, s * 0.22 + q, 0.026, 0.14, VX.dark, { axis: 'x', seg: 6 }); T.cone(0.4, y, s * 0.22 + q, 0.026, 0.09, M.redG, { axis: 'x', seg: 6, rz: 0 }); } bk(T, -0.05, 0.22, s * 0.22, 0.14, 0.02, 0.2, M.team); }
+      T.ball(0.12, 0.1, 0, 0.05, M.redG, { seg: 7, rows: 5 }); T.rod([-0.1, 0.12, 0], [-0.16, 0.36, 0], 0.006, VX.soot, { seg: 4 });
+      a.muzzle = [0.4, 0.78];
+    },
+    m_prism(a, S, K) {
+      S.prism(vbOct(0, 0, 0.42, 0.42, 0.14), 0.05, 0.2, VX.hullD, { tx: 0.8 }); S.prism(vbOct(0, 0, 0.3, 0.3, 0.1), 0.25, 0.04, VX.dark); for (let i = 0; i < 4; i++) { const an = i * Math.PI / 2 + Math.PI / 4; bk(S, Math.cos(an) * 0.32, 0.16, Math.sin(an) * 0.32, 0.1, 0.012, 0.03, M.redG, { ry: -an }); }
+      S.cyl(0, 0.29, 0, 0.2, 0.7, VX.hull, { r2: 0.13, seg: 8 }); for (let i = 0; i < 3; i++) S.torus(0, 0.45 + i * 0.2, 0, 0.18 - i * 0.025, 0.014, M.cyan, { rx: Math.PI / 2, seg: 3, n: 8 });
+      S.cyl(0, 0.99, 0, 0.17, 0.06, VX.plate, { seg: 8 });
+      for (let i = 0; i < 4; i++) { const an = i * TAU / 4 + 0.78, c = Math.cos(an), s = Math.sin(an); S.rod([c * 0.12, 1.02, s * 0.12], [c * 0.27, 1.36, s * 0.27], 0.032, VX.hull, { r2: 0.02 }); S.rod([c * 0.27, 1.36, s * 0.27], [c * 0.2, 1.7, s * 0.2], 0.022, VX.dark, { r2: 0.006 }); bk(S, c * 0.17, 1.12, s * 0.17, 0.012, 0.2, 0.012, M.cyan, { ry: -an }); }
+      for (const s of [-1, 1]) vbCable(S, [s * 0.3, 0.12, 0.2], [s * 0.15, 0.3, 0.1], 0.0, 0.012);
+      const D = a.part('spin', [0, 1.46, 0], { speed: 1.4 }); D.ico(0, 0, 0, 0.17, M.cyan, { sy: 1.5 }); D.torus(0, 0, 0, 0.23, 0.008, VX.raw, { rx: Math.PI / 2, seg: 3, n: 10 });
+      a.muzzle = [0, 1.46];
+    },
+    m_extractor(a, S, K) {
+      const B = vbShell(S, -0.3, -0.25, 1.9, 0.58, 1.9, { y: 0.08 });
+      vbSilo(S, -0.6, -0.5, 0.5, 0.5, B.top - 0.12);
+      // gem seam at the front, lit by flood lamps
+      for (let i = 0; i < 6; i++) S.cone(0.2 + i * 0.2, 0.1, 0.95 + (i & 1) * 0.16, 0.085, 0.3 + (i % 3) * 0.1, i & 1 ? M.gem2 : M.gem, { seg: 6 });
+      S.prism(vbOct(0.75, 0.95, 0.74, 0.34, 0.08), 0.07, 0.025, VX.dark); vbChev(S, 0.75, 0.095, 1.3, 1.35, 0.04, 0.008);
+      // drill headframe: A-frame with sheave wheel and cable
+      for (const s of [-1, 1]) S.rod([0.1 + s * 0.2, B.top, 0.3 + s * 0.12], [0.1, B.top + 0.8, 0.3], 0.03, VX.hull, { seg: 5 });
+      S.torus(0.1, B.top + 0.8, 0.3, 0.1, 0.02, VX.raw, { ry: Math.PI / 2, seg: 3, n: 8 }); S.rod([0.1, B.top + 0.8, 0.3], [0.1, B.top + 0.05, 0.3], 0.01, VX.soot, { seg: 3 }); bk(S, 0.1, B.top, 0.3, 0.14, 0.04, 0.14, VB.haz); S.rod([0.1, B.top + 0.8, 0.3], [1.0, B.top + 0.55, 0.6], 0.01, VX.soot, { seg: 3 });
+      vbSlits(S, -0.75, 0.33, 0.715, 4, 0.2, 0.11, M.cyan); vbMast(S, -1.15, B.top, 0.45, 0.65); vbVents(S, 0.2, B.top + 0.02, -0.9, 3, 0.14, 0.26, M.orange); vbDoor(S, 0.5, 0.7, 0.34, 0.28, M.redG);
+      for (const x of [-1.25, 1.25]) vbLamp(S, x, 1.2, 0.7); vbYard(S, 3, 3, 37);
+    },
+    m_cloud(a, S, K) {
+      const B = vbShell(S, 0, 0.05, 1.55, 0.42, 1.4, { y: 0.07 });
+      for (const x of [-0.4, 0.4]) { S.cyl(x, B.top, -0.15, 0.3, 0.42, VX.hullD, { r2: 0.24, seg: 10 }); S.cyl(x, B.top + 0.42, -0.15, 0.3, 0.1, VX.plate, { r2: 0.34, seg: 10 }); S.torus(x, B.top + 0.52, -0.15, 0.34, 0.02, VX.raw, { rx: Math.PI / 2, seg: 3, n: 8 }); S.cyl(x, B.top + 0.515, -0.15, 0.3, 0.004, VX.soot, { seg: 10 }); for (let i = 0; i < 5; i++) { const an = i * TAU / 5; bk(S, x + Math.cos(an) * 0.26, B.top + 0.1, -0.15 + Math.sin(an) * 0.26, 0.03, 0.28, 0.03, VX.dark, { ry: -an }); } bk(S, x, B.top + 0.12, 0.1, 0.1, 0.04, 0.012, M.cyan); }
+      S.prism(vbOct(0, 0.5, 0.3, 0.2, 0.07), B.top, 0.22, VX.hull, { tx: 0.8, tz: 0.7 }); bk(S, 0, B.top + 0.12, 0.66, 0.4, 0.04, 0.012, M.cyan);
+      vbMast(S, 0, B.top + 0.2, 0.45, 0.5); vbSlits(S, -0.45, 0.27, 0.775, 3, 0.16, 0.1, M.cyan); vbSlits(S, 0.45, 0.27, 0.775, 3, 0.16, 0.1, M.cyan); S.box(0, 0.07, 0.8, 0.9, 0.03, 0.03, M.team, { b: 0 });
+      vbCable(S, [-0.4, B.top, 0.2], [0.4, B.top, 0.2], 0.06); vbYard(S, 2, 2, 41);
+    },
+    m_super_blink(a, S, K) {
+      const B = vbShell(S, 0, 0, 2.6, 0.24, 2.5, { y: 0.07, c: 0.3 });
+      S.cyl(0, 0.3, 0.05, 0.95, 0.06, VX.dark, { seg: 28 }); S.cyl(0, 0.36, 0.05, 0.72, 0.012, VX.soot, { seg: 28 }); S.torus(0, 0.38, 0.05, 0.73, 0.014, M.violet, { rx: Math.PI / 2, seg: 3, n: 19 }); S.torus(0, 0.38, 0.05, 0.4, 0.012, M.violet, { rx: Math.PI / 2, seg: 3, n: 14 });
+      for (let i = 0; i < 12; i++) { const an = i * TAU / 12; bk(S, Math.cos(an) * 0.84, 0.35, 0.05 + Math.sin(an) * 0.84, 0.1, 0.02, 0.05, VX.plate, { ry: -an }); }
+      for (const x of [-1.05, 1.05]) { S.prism(vbOct(x, -0.05, 0.2, 0.3, 0.07), 0.07, 1.25, VX.hullD, { tx: 0.7, tz: 0.8 }); S.prism(vbOct(x, -0.05, 0.16, 0.24, 0.06), 1.32, 0.05, VX.plate); S.ball(x, 1.45, -0.05, 0.08, M.violet, { seg: 8, rows: 6 }); bk(S, x, 0.5, 0.27, 0.04, 0.6, 0.012, M.violet); bk(S, x, 0.9, 0.27, 0.3, 0.03, 0.012, M.team); }
+      // the gate: a faceted ring of armoured segments with a violet inner seam
+      for (let i = 0; i < 9; i++) { const an = (i + 0.5) * Math.PI / 9; S.box(Math.cos(an) * 1.03, 1.06 + Math.sin(an) * 1.03 - 0.1, -0.05, 0.26, 0.2, 0.3, i & 1 ? VX.hullD : VX.hull, { rz: an + Math.PI / 2 - Math.PI / 2, b: 0.01 }); bk(S, Math.cos(an) * 0.93, 1.06 + Math.sin(an) * 0.93, 0.115, 0.02, 0.09, 0.015, M.violet, { rz: an }); }
+      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) vbBlade(S, s * (1.05 + 0.0), 0.07, 0.4 - i * 0.2, 0.2, 0.3 - i * 0.07, 0.05, Math.PI / 2, 0.0, VX.hull);
+      vbChev(S, 0, 0.1, 1.4, 2.4, 0.05, 0.008); vbSlits(S, -0.8, 0.14, 1.25, 3, 0.22, 0.12, M.violet, 0.04); vbSlits(S, 0.8, 0.14, 1.25, 3, 0.22, 0.12, M.violet, 0.04);
+      const D = a.part('spin', [0, 0.9, 0.05], { speed: 1.8 }); for (let i = 0; i < 4; i++) D.ico(Math.cos(i * TAU / 4) * 0.55, 0, Math.sin(i * TAU / 4) * 0.55, 0.08, M.violet, { sy: 1.8 });
+      vbCable(S, [-1.05, 0.5, 0.2], [-0.7, 0.4, 0.5], 0.05); vbCable(S, [1.05, 0.5, 0.2], [0.7, 0.4, 0.5], 0.05); vbYard(S, 3, 3, 45);
+    },
+    m_super_storm(a, S, K) {
+      const B = vbShell(S, 0, 0, 2.6, 0.34, 2.5, { y: 0.07, c: 0.3 });
+      S.prism(vbOct(0, 0, 0.86, 0.86, 0.28), B.top, 0.24, VX.hullD, { tx: 0.8 }); for (const k of [0, 1, 2, 3]) { const an = k * Math.PI / 2; bk(S, Math.cos(an) * 0.74, B.top + 0.12, Math.sin(an) * 0.74, 0.04, 0.03, 0.3, M.cyan, { ry: -an }); }
+      S.cyl(0, B.top + 0.24, 0, 0.36, 0.2, VX.hull, { r2: 0.2, seg: 10 }); S.cyl(0, B.top + 0.44, 0, 0.12, 1.2, VX.hullD, { r2: 0.07, seg: 8 });
+      for (let i = 0; i < 4; i++) S.torus(0, 1.65 + i * 0.22, 0, 0.4 - i * 0.075, 0.03, i & 1 ? VX.raw : M.cyan, { rx: Math.PI / 2, seg: 3, n: 11 });
+      S.rod([0, 2.1, 0], [0, 2.4, 0], 0.014, VX.dark, { seg: 4 }); S.ball(0, 2.55, 0, 0.15, M.cyan, { seg: 10, rows: 8 }); S.cone(0, 2.38, 0, 0.05, 0.1, VX.raw, { seg: 4 });
+      for (const [x, z] of [[-1.02, -0.95], [1.02, -0.95], [-1.02, 0.95], [1.02, 0.95]]) {
+        S.prism(vbOct(x, z, 0.13, 0.13, 0.04), B.top, 0.2, VX.dark, { tx: 1.1 }); S.cyl(x, B.top + 0.2, z, 0.075, 1.0, VX.hullD, { r2: 0.05, seg: 6 });
+        for (let i = 0; i < 4; i++) S.torus(x, 0.72 + i * 0.19, z, 0.12 - i * 0.01, 0.02, VX.plate, { rx: Math.PI / 2, seg: 3, n: 8 }); S.cone(x, 1.43, z, 0.05, 0.12, VX.raw, { seg: 4 }); S.ball(x, 1.52, z, 0.08, M.cyan, { seg: 8, rows: 6 });
+        vbCable(S, [x * 0.9, B.top + 0.2, z * 0.9], [x * 0.3, B.top + 0.3, z * 0.3], 0.0, 0.016);
+      }
+      vbChev(S, 0, 0.1, 1.4, 2.4, 0.05, 0.008); vbSlits(S, 0, 0.2, 1.255, 6, 0.3, 0.14, M.cyan, 0.04); vbYard(S, 3, 3, 49);
+    },
+  });
+  // ---------------------------------------------------------------- Vanguard building nation dress: each nation bolts its own hardware onto the same shells
+  function vgBuildingDress(S, n, d, w, h) {
+    const N = natMats(n), T = (x, z, f) => topAt(S.G, x, z, f || 0.1), hx = w / 2, hz = h / 2, k = Math.min(1.15, w / 2.6);
+    const seed = (n.charCodeAt(0) * 7 + w * 13 + h) | 0;
+    standard(S, n, -hx + 0.14, 0.08, hz - 0.14, 1.25); teamFlag(S, hx - 0.5, 0.08, hz - 0.12, 1.1);
+    S.box(-w * 0.04, 0.07, hz - 0.08, w * 0.4, 0.04, 0.05, M.team, { b: 0.008 });
+    for (const s of [-1, 1]) S.box(s * (hx - 0.07), 0.07, 0, 0.06, 0.05, h * 0.4, M.team, { b: 0.008 });
+    const roof = (x, z) => T(x, z, 0.1);
+    if (n === 'skarn') { // hill clans: leaning cut-slate buttresses, a long-sight spotter mast with pennants, rescue orange, rope and anchors
+      for (const s of [-1, 1]) for (let i = 0; i < 2; i++) { const x = s * (hx - 0.1), z = -hz * 0.4 + i * hz * 0.7; S.prism([[x - 0.09, z - 0.2], [x + 0.09, z - 0.2], [x + 0.09, z + 0.2], [x - 0.09, z + 0.2]], 0.07, 0.56 + (i ^ (s > 0 ? 1 : 0)) * 0.22, SLATE, { tx: 0.25, tz: 0.55, dx: -s * 0.1 }); S.prism([[x - 0.045, z - 0.1], [x + 0.045, z - 0.1], [x + 0.045, z + 0.1], [x - 0.045, z + 0.1]], 0.07 + 0.52 + (i ^ (s > 0 ? 1 : 0)) * 0.22, 0.05, SNOW, { tx: 0.3, tz: 0.6, dx: -s * 0.1 }); }
+      const mx = w * 0.3, mz = -hz * 0.3, my = roof(mx, mz);
+      S.rod([mx, my, mz], [mx, my + 0.8, mz], 0.014, VX.dark, { seg: 5 }); S.cyl(mx - 0.02, my + 0.8, mz, 0.026, 0.5, VX.plate, { axis: 'x', seg: 8 }); S.cyl(mx + 0.26, my + 0.8, mz, 0.032, 0.03, M.cyan, { axis: 'x', seg: 8 }); bk(S, mx, my + 0.74, mz, 0.06, 0.1, 0.05, VX.hullD);
+      for (let i = 0; i < 3; i++) { const q = my + 0.2 + i * 0.2; S.prism([[mx, mz], [mx - 0.26, mz + 0.02], [mx - 0.26, mz - 0.01]], q, 0.008, i === 1 ? RESCUE : N.mark, { tx: 1 }); }
+      S.ball(-w * 0.28, roof(-w * 0.28, hz * 0.35) + 0.03, hz * 0.35, 0.04, lamp('#ff7a1a'), { seg: 6, rows: 4 }); bk(S, -w * 0.28, roof(-w * 0.28, hz * 0.35), hz * 0.35, 0.1, 0.03, 0.1, RESCUE);
+      for (let i = 0; i < 4; i++) S.torus(hx * 0.5, roof(hx * 0.5, -hz * 0.55) + 0.025 + i * 0.03, -hz * 0.55, 0.075 - i * 0.004, 0.017, VX.rope, { rx: Math.PI / 2, seg: 3, n: 8 });
+      for (const s of [-1, 1]) { bk(S, s * hx * 0.45, 0.07, hz - 0.1, 0.12, 0.03, 0.05, RESCUE); S.torus(s * hx * 0.45, 0.2, hz - 0.1, 0.035, 0.008, VX.raw, { seg: 3, n: 8 }); }
+    } else if (n === 'caldera') { // foundry: molten vent fields, heat-shield fins, glowing slag channels, basalt spoil
+      for (const [vx, vz, c] of [[-w * 0.18, -hz * 0.3, 3], [w * 0.22, -hz * 0.1, 2]]) { const y = roof(vx, vz); bk(S, vx, y, vz, c * 0.13 + 0.06, 0.04, 0.3, VX.soot); for (let i = 0; i < c; i++) bk(S, vx + (i - (c - 1) / 2) * 0.13, y + 0.04, vz, 0.07, 0.01, 0.24, M.orange); for (const s of [-1, 1]) S.prism([[vx - c * 0.065 - 0.02, vz + s * 0.14], [vx + c * 0.065 + 0.02, vz + s * 0.14], [vx + c * 0.065 + 0.02, vz + s * 0.17], [vx - c * 0.065 - 0.02, vz + s * 0.17]], y, 0.1, VX.dark, { tx: 1, tz: 1, dz: -s * 0.05 }); }
+      for (let i = 0; i < 6; i++) { const x = -hx * 0.7 + i * hx * 1.4 / 5, z = hz * 0.45, y = roof(x, z); S.prism([[x - 0.07, z - 0.03], [x + 0.07, z - 0.03], [x + 0.07, z + 0.03], [x - 0.07, z + 0.03]], y, 0.2 + (i % 2) * 0.08, VX.soot, { tx: 0.1, tz: 1, dz: 0.0, dx: 0 }); bk(S, x, y + 0.02, z + 0.034, 0.012, 0.14 + (i % 2) * 0.06, 0.008, M.orange); }
+      const sx = hx * 0.62, sz = -hz * 0.55, sy = roof(sx, sz); S.cyl(sx, sy, sz, 0.09, 0.55, VX.dark, { r2: 0.075, seg: 8 }); S.cyl(sx, sy + 0.55, sz, 0.1, 0.04, VX.plate, { seg: 8 }); S.cyl(sx, sy + 0.585, sz, 0.075, 0.006, M.orange, { seg: 8 }); S.ball(sx, sy + 0.62, sz, 0.045, lamp('#ff9a30'), { seg: 6, rows: 4, sy: 1.4 });
+      // molten drain across the apron
+      bk(S, hx * 0.3, 0.085, hz - 0.12, 0.9, 0.007, 0.04, M.orange); for (let i = 0; i < 5; i++) bk(S, hx * 0.3 - 0.4 + i * 0.2, 0.082, hz - 0.12 + (i & 1 ? 0.05 : -0.05), 0.1, 0.012, 0.045, VX.soot, { ry: 0.3 * i });
+      for (let i = 0; i < 4; i++) S.ico(-hx * 0.85 + hash(i, seed) * 0.3, 0.1, -hz * 0.8 + i * 0.28, 0.08 + hash(i, 2) * 0.05, VX.soot, { sy: 0.7, rx: i, ry: i * 2 });
+      for (let i = 0; i < 5; i++) bk(S, hx - 0.06, 0.12 + i * 0.01, -hz * 0.4 + i * 0.17, 0.012, 0.012 + (i % 2) * 0.03, 0.05, M.orange);
+    } else if (n === 'norvale') { // northern engineers: hazard bands, bolted pale add-on modules, cable drums, tool rack, shield emitter
+      vbChev(S, 0, 0.086, hz - 0.03, w * 0.82, 0.07, 0.014); vbChev(S, hx - 0.03, 0.086, -hz * 0.1, h * 0.5, 0.07, 0.014); 
+      for (let i = 0; i < 3; i++) { const x = -hx * 0.5 + i * hx * 0.5, z = -hz * 0.55 + (i & 1) * 0.3, y = roof(x, z); S.box(x, y, z, 0.28, 0.14 + (i & 1) * 0.06, 0.22, M.white, { b: 0.012 }); for (const a of [-1, 1]) for (const b of [-1, 1]) S.ball(x + a * 0.11, y + 0.12 + (i & 1) * 0.06, z + b * 0.08, 0.011, VX.raw, { seg: 4, rows: 3 }); bk(S, x, y + 0.05, z + 0.112, 0.2, 0.022, 0.008, VB.haz); }
+      for (let i = 0; i < 2; i++) { const x = -hx + 0.3 + i * 0.28, z = hz - 0.28; S.cyl(x, 0.07, z, 0.12, 0.05, VX.plate, { axis: 'z', seg: 10 }); S.cyl(x, 0.07, z - 0.05, 0.065, 0.1, VX.rope, { axis: 'z', seg: 8 }); S.cyl(x, 0.07, z + 0.05, 0.12, 0.02, VX.plate, { axis: 'z', seg: 10 }); }
+      const rx = hx - 0.22, rz = -hz * 0.15; S.box(rx, 0.07, rz, 0.04, 0.4, 0.4, VX.plate, { b: 0.006 }); for (let i = 0; i < 5; i++) S.rod([rx - 0.03, 0.4 - (i & 1) * 0.04, rz - 0.16 + i * 0.08], [rx - 0.03, 0.18, rz - 0.16 + i * 0.08], 0.008, VX.raw, { seg: 3 });
+      const ex = -hx * 0.2, ez = -hz * 0.1, ey = roof(ex, ez); S.rod([ex, ey, ez], [ex, ey + 0.4, ez], 0.02, VX.dark, { seg: 5 }); S.torus(ex, ey + 0.36, ez, 0.14, 0.014, M.cyan, { rx: Math.PI / 2, seg: 3, n: 10 }); for (let i = 0; i < 3; i++) { const an = i * TAU / 3; S.ball(ex + Math.cos(an) * 0.14, ey + 0.36, ez + Math.sin(an) * 0.14, 0.022, VX.white, { seg: 6, rows: 4 }); }
+    } else { // meridian: carrier-deck markings and numerals, radomes, swept fairings, antennas and life gear
+      const num = String(10 + ((seed * 7) % 80)), dx = -hx * 0.45, dz = hz * 0.35;
+      digits(S, num, dx, roof(dx, dz) + 0.006, dz, 0.2, VX.white);
+      for (let i = 0; i < 5; i++) bk(S, -hx * 0.5 + i * 0.16, roof(-hx * 0.2, 0.0) + 0.004, -hz * 0.1, 0.09, 0.004, 0.018, VX.white);
+      bk(S, hx * 0.1, 0.086, hz - 0.1, hx * 1.1, 0.006, 0.02, VB.haz); for (let i = 0; i < 5; i++) bk(S, -hx * 0.4 + i * 0.22, 0.087, hz - 0.2, 0.1, 0.006, 0.014, VX.white);
+      for (const [rx, rz, r] of [[hx * 0.35, -hz * 0.45, 0.2], [-hx * 0.3, -hz * 0.6, 0.14]]) { const y = roof(rx, rz); S.cyl(rx, y, rz, r * 0.6, 0.09, VX.plate, { seg: 8 }); S.ball(rx, y + 0.09, rz, r, M.white, { seg: 12, rows: 8 }); S.torus(rx, y + 0.09 + r * 0.2, rz, r * 0.98, 0.006, VX.raw, { rx: Math.PI / 2, seg: 3, n: 8 }); }
+      for (const s of [-1, 1]) { const z = s * hz * 0.5, y = roof(hx * 0.25, z); S.prism([[hx * 0.45, z - 0.04], [hx * 0.45, z + 0.04], [-hx * 0.2, z + 0.1], [-hx * 0.2, z - 0.1]], y - 0.01, 0.07, N.mark, { tx: 0.2, tz: 0.4 }); }
+      const ax = hx * 0.05, az = hz * 0.1, ay = roof(ax, az); for (let i = 0; i < 4; i++) S.rod([ax, ay, az], [ax - 0.2 + i * 0.1, ay + 0.55 + (i & 1) * 0.2, az + (i - 1.5) * 0.12], 0.005, VX.soot, { seg: 3 }); S.ball(ax, ay, az, 0.02, M.redG, { seg: 5, rows: 3 });
+      S.torus(hx - 0.1, 0.21, hz * 0.1, 0.06, 0.016, M.redG, { ry: Math.PI / 2, seg: 3, n: 8 });
+      for (const s of [-1, 1]) bk(S, s * hx * 0.5, 0.087, hz - 0.08, 0.2, 0.006, 0.02, N.mark);
+    }
+  }
+  // VGB-END
   // sloped hover sponsons: a dark pod with a raked upper plate, thruster nozzle and a thin underglow
   function vgSkirt(S, len, gap, h, w) {
     for (const s of [-1, 1]) {
@@ -1682,7 +2407,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       S.prism([[-0.47, -0.2], [0.3, -0.22], [0.6, -0.08], [0.6, 0.08], [0.3, 0.22], [-0.47, 0.2]], 0.09, 0.1, VX.dark, { tx: 0.94 });
       S.prism([[-0.46, -0.27], [0.12, -0.29], [0.58, -0.09], [0.58, 0.09], [0.12, 0.29], [-0.46, 0.27]], 0.18, 0.1, VX.hull, { tx: 0.74, tz: 0.68, dx: -0.03 });
       for (const s of [-1, 1]) {
-        S.box(-0.06, 0.15, s * 0.325, 0.74, 0.1, 0.045, VX.hullD, { rx: -s * 0.3, b: 0.01 });
+        S.box(-0.06, 0.15, s * 0.325, 0.74, 0.1, 0.045, VX.hullD, { rx: -s * 0.3, b: 0 });
         for (let i = 0; i < 5; i++) bk(S, -0.34 + i * 0.15, 0.17, s * 0.345, 0.11, 0.075, 0.018, VX.tile, { rx: -s * 0.3 });
         bk(S, -0.05, 0.284, s * 0.19, 0.5, 0.012, 0.02, M.team);
         S.cyl(-0.46, 0.19, s * 0.1, 0.035, 0.1, VX.dark, { axis: 'x', seg: 8 }); S.cyl(-0.516, 0.19, s * 0.1, 0.022, 0.012, M.cyan, { axis: 'x', seg: 6 });
@@ -1712,7 +2437,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       for (const s of [-1, 1]) {
         bk(S, 0.42, 0.2, s * 0.13, 0.03, 0.018, 0.07, M.redG); bk(S, -0.06, 0.205, s * 0.225, 0.55, 0.012, 0.02, M.team);
         for (let i = 0; i < 3; i++) bk(S, -0.3 + i * 0.15, 0.27, s * 0.18, 0.07, 0.012, 0.008, M.cyan);
-        S.box(-0.1, 0.12, s * 0.246, 0.5, 0.09, 0.04, VX.hullD, { rx: -s * 0.25, b: 0.01 });
+        S.box(-0.1, 0.12, s * 0.246, 0.5, 0.09, 0.04, VX.hullD, { rx: -s * 0.25, b: 0 });
         bk(S, -0.22, 0.2, s * 0.25, 0.12, 0.06, 0.03, VX.tile, { rx: -s * 0.25 }); bk(S, -0.02, 0.2, s * 0.25, 0.12, 0.06, 0.03, VX.tile, { rx: -s * 0.25 });
       }
       bk(S, -0.47, 0.2, 0, 0.03, 0.17, 0.3, VX.plate); lights(S, 0.49, 0.2, 0.1);
@@ -1769,7 +2494,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       for (const s of [-1, 1]) {
         S.box(-0.24, 0.23, s * 0.16, 0.32, 0.09, 0.1, VX.plate); for (let i = 0; i < 4; i++) bk(S, -0.36 + i * 0.07, 0.32, s * 0.16, 0.03, 0.012, 0.08, M.cyan);
         bk(S, 0.0, 0.17, s * 0.255, 0.5, 0.012, 0.02, M.team); bk(S, 0.49, 0.2, s * 0.06, 0.03, 0.02, 0.05, M.redG);
-        S.box(0.06, 0.12, s * 0.255, 0.5, 0.09, 0.04, VX.hullD, { rx: -s * 0.3, b: 0.01 });
+        S.box(0.06, 0.12, s * 0.255, 0.5, 0.09, 0.04, VX.hullD, { rx: -s * 0.3, b: 0 });
       }
       lights(S, 0.5, 0.19, 0.09); S.cyl(-0.46, 0.22, 0, 0.06, 0.08, VX.dark, { axis: 'x', seg: 8 }); S.cyl(-0.5, 0.22, 0, 0.04, 0.012, M.cyan, { axis: 'x', seg: 8 });
       const T = a.part('turret', [-0.04, 0.24, 0]);
@@ -1786,7 +2511,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const S = a.body; vgSkirt(S, 1.04, 0.31, 0.18, 0.18);
       S.box(-0.14, 0.14, 0, 0.68, 0.11, 0.5, VX.dark);
       for (const s of [-1, 1]) {
-        S.box(-0.16, 0.24, s * 0.265, 0.62, 0.22, 0.045, VX.hull, { rx: -s * 0.14, b: 0.012 }); bk(S, -0.16, 0.45, s * 0.262, 0.66, 0.035, 0.05, VX.haz);
+        S.box(-0.16, 0.24, s * 0.265, 0.62, 0.22, 0.045, VX.hull, { rx: -s * 0.14, b: 0 }); bk(S, -0.16, 0.45, s * 0.262, 0.66, 0.035, 0.05, VX.haz);
         for (let i = 0; i < 4; i++) bk(S, -0.4 + i * 0.16, 0.27, s * 0.295, 0.035, 0.18, 0.012, VX.dark); bk(S, -0.16, 0.2, s * 0.3, 0.5, 0.012, 0.02, M.team);
         for (let i = 0; i < 4; i++) bk(S, -0.4 + i * 0.16, 0.455, s * 0.262, 0.05, 0.036, 0.052, VX.soot);
       }
@@ -1968,16 +2693,16 @@ var MC = globalThis.MC || (globalThis.MC = {});
   const NATION_LOOK = {
     skarn: { idx: 1, lamp: '#b78cff', trim: '#56663f', field: '#e8e4d8', mark: '#3d4a2c' },
     caldera: { idx: 2, lamp: '#ff5a10', trim: '#9c2e14', field: '#1b1512', mark: '#ff8a20' },
-    norvale: { idx: 3, lamp: '#4a9dff', trim: '#1d3a78', field: '#1d3a78', mark: '#eef4ff' },
+    norvale: { idx: 3, lamp: '#4a9dff', trim: '#1d3a78', field: '#1d3a78', mark: '#e0b520' },
     meridian: { idx: 4, lamp: '#28f0d0', trim: '#0e8c86', field: '#f2f6f0', mark: '#0b7a78' },
     varkos: { idx: 5, lamp: '#ff2a18', trim: '#7c1410', field: '#7c1410', mark: '#d8c8a8' },
     ashkar: { idx: 6, lamp: '#ffb020', trim: '#c9933f', field: '#e0b465', mark: '#5a2a10' },
     hollowmere: { idx: 7, lamp: '#8cff20', trim: '#47601c', field: '#1d2b14', mark: '#a8e838' },
-    tundrak: { idx: 8, lamp: '#8fe4ff', trim: '#dfeef6', field: '#e8f4fa', mark: '#1f4a70' },
+    tundrak: { idx: 8, lamp: '#8fe4ff', trim: '#5c6e7a', field: '#262d34', mark: '#8fe4ff' },
   };
   const NM = {};
   const natMats = (n) => NM[n] || (NM[n] = { trim: mat(NATION_LOOK[n].trim, 0.8, 0.05, 0, 0, 5), field: mat(NATION_LOOK[n].field, 0.7, 0.05, 0.08, 0, 5), mark: mat(NATION_LOOK[n].mark, 0.7, 0.05, 0.12, 0, 5), lamp: lamp(NATION_LOOK[n].lamp) });
-  const FURD = mat('#6a645a', 1, 0, 0, 0, 5), IVORY = mat('#d8cfb2', 0.6, 0, 0, 0, 5), SNOW = mat('#e4eef4', 0.85, 0, 0.05, 0, 5), FUR = mat('#c9c2b2', 1, 0, 0, 0, 5), REED = mat('#8a8a3a', 0.95, 0, 0, 0, 5), SLATE = mat('#565c68', 0.9, 0.05, 0, 0, 2);
+  const FURD = mat('#6a645a', 1, 0, 0, 0, 5), IVORY = mat('#d8cfb2', 0.6, 0, 0, 0, 5), SNOW = mat('#a9b6bf', 0.9, 0, 0.02, 0, 5), FUR = mat('#c9c2b2', 1, 0, 0, 0, 5), REED = mat('#8a8a3a', 0.95, 0, 0, 0, 5), SLATE = mat('#565c68', 0.9, 0.05, 0, 0, 2);
   // flat badge lying on a deck or roof; r = radius. Every nation has its own outline and symbol.
   function badge(S, n, x, y, z, r) {
     const N = natMats(n), Y = y + 0.008;
@@ -2058,24 +2783,24 @@ var MC = globalThis.MC || (globalThis.MC = {});
     for (const dz of [0.012, -0.012]) cloth(mk, N.mark, dz);
   }
   // the owner's colours, large enough to read over any paint
-  function teamFlag(S, x, y, z, h) { S.rod([x, y, z], [x, y + h, z], 0.018, M.metal); S.ball(x, y + h, z, 0.03, M.brass); S.box(x + 0.24, y + h - 0.32, z, 0.46, 0.3, 0.014, M.team, { b: 0 }); }
+  function teamFlag(S, x, y, z, h, k) { k = k || 1; S.rod([x, y, z], [x, y + h, z], 0.018, M.metal); S.ball(x, y + h, z, 0.03, M.brass); S.box(x + 0.24 * k, y + h - 0.32 * k, z, 0.46 * k, 0.3 * k, 0.014, M.team, { b: 0 }); }
   // Iron Dominion ground vehicles: each ember nation bolts its own character onto the same hull
   function emberVehDress(S, a, n, b, d, key) {
     if (FAC !== 'e' || d.cat !== 'vehicle' || key === 'e_drone') return false;
     const N = natMats(n), len = b.x1 - b.x0, w = b.z1 - b.z0, k = clamp(len / 1.1, 0.7, 1.3), T = (x, z, f) => topAt(S.G, x, z, f || 0.15);
     const xr = b.x0 + len * 0.16, xm = b.x0 + len * 0.45, xf = b.x0 + len * 0.7, hz = w * 0.5;
     if (n === 'varkos') { // fortress state: battlemented roofs, masonry slabs, banner, portcullis nose
-      for (const s of [-1, 1]) for (let i = 0; i < 6; i++) { const x = b.x0 + len * (0.22 + i * 0.09); S.box(x, T(x, s * hz * 0.52) - 0.01, s * hz * 0.52, 0.045 * k, 0.055 * k, 0.045 * k, i & 1 ? SLATE : N.trim, { b: 0.004 }); }
+      for (const s of [-1, 1]) for (let i = 0; i < 6; i++) { const x = b.x0 + len * (0.22 + i * 0.09); S.box(x, T(x, s * hz * 0.52) - 0.01, s * hz * 0.52, 0.045 * k, 0.055 * k, 0.045 * k, i & 1 ? SLATE : N.trim, { b: 0 }); }
       for (let i = 0; i < 4; i++) { const x = b.x0 + len * (0.3 + i * 0.1); S.box(x, T(x, 0) - 0.005, 0, 0.012, 0.012, w * 0.36, SLATE, { b: 0 }); }
-      S.box(b.x1 - 0.12 * len, T(b.x1 - 0.12 * len, 0) - 0.01, 0, 0.1 * len, 0.03, w * 0.4, N.trim, { b: 0.006 });
+      S.box(b.x1 - 0.12 * len, T(b.x1 - 0.12 * len, 0) - 0.01, 0, 0.1 * len, 0.03, w * 0.4, N.trim, { b: 0 });
       for (const z of [-0.12, -0.06, 0, 0.06, 0.12]) S.rod([b.x1 - 0.02, 0.1, z * w * 1.4], [b.x1 - 0.02, 0.22 * k, z * w * 1.4], 0.008, M.gun);
       standard(S, n, xr, T(xr, hz * 0.4) - 0.02, hz * 0.4, 0.5 * k); eChain(S, [b.x1 - 0.06, 0.2, -hz * 0.4], [b.x1 - 0.06, 0.2, hz * 0.4], 0.05);
       S.torus(b.x1 - 0.05, 0.14, 0, 0.035, 0.008, M.metal, { ry: Math.PI / 2, seg: 5, n: 10 });
     } else if (n === 'ashkar') { // desert raiders: jury-rigged plates, spare tyres, fuel, cloth, trophies
-      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) { const x = b.x0 + len * (0.34 + i * 0.17); S.box(x, 0.12 + (i & 1) * 0.04, s * (hz + 0.01), 0.15 * k, 0.15 * k, 0.014, i === 1 ? M.rust : i === 2 ? N.trim : M.tan, { b: 0.004, rx: s * (i - 1) * 0.12, ry: (i - 1) * 0.09 }); }
+      for (const s of [-1, 1]) for (let i = 0; i < 3; i++) { const x = b.x0 + len * (0.34 + i * 0.17); S.box(x, 0.12 + (i & 1) * 0.04, s * (hz + 0.01), 0.15 * k, 0.15 * k, 0.014, i === 1 ? M.rust : i === 2 ? N.trim : M.tan, { b: 0, rx: s * (i - 1) * 0.12, ry: (i - 1) * 0.09 }); }
       for (const s of [-1, 1]) for (let i = 0; i < 4; i++) { const x = b.x0 + len * (0.3 + i * 0.17); S.box(x, 0.2 + (i & 1) * 0.02, s * (hz + 0.027), 0.02, 0.012, 0.02, M.brass, { b: 0 }); }
       S.torus(xr + 0.04, T(xr, 0) + 0.075 * k, 0, 0.075 * k, 0.03 * k, M.rubber, { ry: Math.PI / 2, seg: 7, n: 14 }); S.cyl(xr + 0.04, T(xr, 0) + 0.075 * k, 0, 0.03 * k, 0.03, M.metal, { axis: 'x', seg: 6 });
-      for (const s of [-1, 1]) { const x = b.x0 + len * 0.06; S.box(x, 0.2, s * hz * 0.7, 0.06, 0.1, 0.045, s > 0 ? M.olive : M.rust, { b: 0.006 }); }
+      for (const s of [-1, 1]) { const x = b.x0 + len * 0.06; S.box(x, 0.2, s * hz * 0.7, 0.06, 0.1, 0.045, s > 0 ? M.olive : M.rust, { b: 0 }); }
       for (let i = 0; i < 3; i++) S.rod([xm - 0.1 + i * 0.1, T(xm, 0) - 0.02, -hz * 0.5], [xm - 0.1 + i * 0.1, T(xm, 0) - 0.02, hz * 0.5], 0.007, N.field);
       S.prism([[xm - 0.14, -hz * 0.4], [xm + 0.06, -hz * 0.5], [xm + 0.1, hz * 0.45], [xm - 0.12, hz * 0.4]], T(xm, 0) - 0.015, 0.02, N.field, { tx: 0.8 });
       const tx = b.x1 - 0.1 * len; S.ball(tx, T(tx, 0) + 0.035, 0, 0.032, IVORY, { sy: 1.1, seg: 7, rows: 5 }); S.box(tx + 0.02, T(tx, 0) + 0.002, 0, 0.03, 0.016, 0.034, IVORY, { b: 0 }); eSlit(S, tx + 0.045, T(tx, 0) + 0.04, 0.012, 0.004, 0.008, 0.01); eSlit(S, tx + 0.045, T(tx, 0) + 0.04, -0.012, 0.004, 0.008, 0.01);
@@ -2084,13 +2809,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
       for (const s of [-1, 1]) { const z = s * hz * 0.38, y = T(xr + 0.08, z) - 0.01; S.cyl(xr + 0.08, y + 0.06 * k, z, 0.068 * k, 0.32 * k, N.lamp, { axis: 'x', seg: 8 }); for (const t of [-0.12, -0.04, 0.04, 0.12]) S.cyl(xr + 0.08 + t * k, y + 0.06 * k, z, 0.074 * k, 0.03 * k, M.ironD, { axis: 'x', seg: 8 }); S.cyl(xr + 0.08, y + 0.108 * k, z, 0.02 * k, 0.04, N.lamp, { seg: 6 }); S.rod([xr + 0.22 * k, y + 0.06, z], [xm, T(xm, z * 0.6) + 0.01, z * 0.5], 0.012, M.rubber, { seg: 4 }); }
       S.rod([b.x0 + len * 0.1, 0.22 * k, -hz], [b.x0 + len * 0.1, 0.22 * k, hz], 0.01, M.rust); for (let i = 0; i < 3; i++) S.rod([b.x0 + len * (0.25 + i * 0.2), 0.18 * k, hz + 0.03], [b.x0 + len * (0.33 + i * 0.2), 0.18 * k, hz + 0.03], 0.016, M.rust);
       for (let i = 0; i < 7; i++) { const x = xm - 0.2 + i * 0.07, z = (hash(i, 31) - 0.5) * hz * 1.2; S.rod([x, T(x, z) + 0.02, z], [x + 0.03, T(x, z) - 0.04, z + (z > 0 ? 0.1 : -0.1)], 0.005, REED); }
-      for (let i = 0; i < 5; i++) { const x = b.x0 + len * (0.25 + hash(i, 33) * 0.5), z = (hash(i, 34) - 0.5) * hz * 1.4; S.box(x, T(x, z) - 0.008, z, 0.07 + hash(i, 35) * 0.05, 0.016, 0.06, i & 1 ? M.leaf : M.leaf2, { b: 0.004, ry: i }); }
+      for (let i = 0; i < 5; i++) { const x = b.x0 + len * (0.25 + hash(i, 33) * 0.5), z = (hash(i, 34) - 0.5) * hz * 1.4; S.box(x, T(x, z) - 0.008, z, 0.07 + hash(i, 35) * 0.05, 0.016, 0.06, i & 1 ? M.leaf : M.leaf2, { b: 0, ry: i }); }
       for (const s of [-1, 1]) for (let i = 0; i < 3; i++) S.box(b.x0 + len * (0.35 + i * 0.2), 0.06, s * (hz + 0.018), 0.012, 0.16 * k, 0.008, N.mark, { b: 0 });
       S.cone(b.x1 - 0.02, 0.2, 0, 0.03, 0.14, N.lamp, { rz: -Math.PI / 2, seg: 5 });
     } else { // tundrak: iron of the frozen coast: snow, rime, furs, chained plates
-      for (const s of [-1, 1]) { S.box(xm, T(xm, s * hz * 0.45) - 0.012, s * hz * 0.45, len * 0.4, 0.022, 0.06, SNOW, { b: 0.008 }); S.box(xr + 0.1, T(xr + 0.1, s * hz * 0.3) - 0.01, s * hz * 0.3, 0.1, 0.025, 0.06, FURD, { b: 0.01 }); for (let i = 0; i < 6; i++) S.cone(b.x0 + len * (0.2 + i * 0.13), 0.1, s * (hz + 0.005), 0.012 * k, (0.05 + hash(i, 41) * 0.06) * k, M.ice, { rx: Math.PI, seg: 4 }); }
-      S.box(xr + 0.16, T(xr + 0.16, 0) - 0.015, 0, 0.16 * k, 0.03, w * 0.34, FURD, { b: 0.012 }); S.box(xr + 0.16, T(xr + 0.16, 0) + 0.02, 0, 0.14 * k, 0.01, w * 0.3, SNOW, { b: 0.006 });
-      S.box(xf, T(xf, 0) - 0.01, 0, 0.14 * k, 0.03, w * 0.42, M.ironD, { b: 0.006 }); S.rod([xf - 0.06, T(xf, 0) + 0.02, -w * 0.2], [xf + 0.06, T(xf, 0) + 0.02, w * 0.2], 0.007, M.gun); S.rod([xf - 0.06, T(xf, 0) + 0.02, w * 0.2], [xf + 0.06, T(xf, 0) + 0.02, -w * 0.2], 0.007, M.gun);
+      for (const s of [-1, 1]) { S.box(xm, T(xm, s * hz * 0.45) - 0.012, s * hz * 0.45, len * 0.4, 0.022, 0.06, SNOW, { b: 0 }); S.box(xr + 0.1, T(xr + 0.1, s * hz * 0.3) - 0.01, s * hz * 0.3, 0.1, 0.025, 0.06, FURD, { b: 0 }); for (let i = 0; i < 6; i++) S.cone(b.x0 + len * (0.2 + i * 0.13), 0.1, s * (hz + 0.005), 0.012 * k, (0.05 + hash(i, 41) * 0.06) * k, M.ice, { rx: Math.PI, seg: 4 }); }
+      S.box(xr + 0.16, T(xr + 0.16, 0) - 0.015, 0, 0.16 * k, 0.03, w * 0.34, FURD, { b: 0 }); S.box(xr + 0.16, T(xr + 0.16, 0) + 0.02, 0, 0.14 * k, 0.01, w * 0.3, SNOW, { b: 0 });
+      S.box(xf, T(xf, 0) - 0.01, 0, 0.14 * k, 0.03, w * 0.42, M.ironD, { b: 0 }); S.rod([xf - 0.06, T(xf, 0) + 0.02, -w * 0.2], [xf + 0.06, T(xf, 0) + 0.02, w * 0.2], 0.007, M.gun); S.rod([xf - 0.06, T(xf, 0) + 0.02, w * 0.2], [xf + 0.06, T(xf, 0) + 0.02, -w * 0.2], 0.007, M.gun);
       for (const s of [-1, 1]) { const x = b.x0 + len * 0.08; S.cyl(x, T(x, s * hz * 0.3) - 0.01, s * hz * 0.3, 0.04, 0.04, SNOW, { seg: 8 }); }
       S.cone(b.x1 - 0.03, 0.18, 0, 0.03, 0.12, M.ice, { rz: -Math.PI / 2, seg: 5 });
       standard(S, n, xr - 0.02, T(xr, hz * 0.45) - 0.02, hz * 0.45, 0.46 * k);
@@ -2114,7 +2839,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       if (!air) for (const s of [-1, 1]) S.torus(cx - L * 0.1, T(cx - L * 0.1, s * W * 0.3) + 0.01, s * W * 0.3, 0.035, 0.01, M.tan, { rx: Math.PI / 2, n: 10, seg: 4 });
     } else if (n === 'caldera') {
       for (const s of [-1, 1]) line(5, cx - L * 0.32, cx + L * 0.1, s * W * 0.2, (x, z) => S.box(x, T(x, z) + 0.003, z, 0.06, 0.006, 0.014, M.orange, { b: 0 }));
-      line(3, cx - L * 0.35, cx - L * 0.15, 0, (x, z) => S.box(x, T(x, z) + 0.003, z, 0.1, 0.012, 0.1, M.black, { b: 0.004 }));
+      line(3, cx - L * 0.35, cx - L * 0.15, 0, (x, z) => S.box(x, T(x, z) + 0.003, z, 0.1, 0.012, 0.1, M.black, { b: 0 }));
       if (!air) for (const s of [-1, 1]) line(6, b.x0 + L * 0.25, b.x1 - L * 0.25, s * (b.z1 - 0.004), (x, z, i) => S.box(x, 0.075, z, 0.05, 0.026, 0.01, M.orange, { b: 0 }));
     } else if (n === 'norvale') {
       for (const s of [-1, 1]) line(8, cx - L * 0.3, cx + L * 0.1, s * W * 0.4, (x, z, i) => S.box(x, T(x, z) + 0.003, z, 0.05, 0.006, 0.026, i & 1 ? M.black : M.yellow, { b: 0 }));
@@ -2128,7 +2853,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       for (const s of [-1, 1]) line(7, cx - L * 0.3, cx + L * 0.3, s * W * (zep ? 0.0 : 0.45), (x, z) => { if (zep && s < 0) return; S.cone(x, T(x, z) - 0.01, z, 0.016, 0.07, M.metal, { seg: 4 }); });
       if (!zep) flag(cx + L * 0.08, 0, air ? 0.2 : 0.3, N.trim);
     } else if (n === 'ashkar') {
-      for (const s of [-1, 1]) { const x = cx - L * 0.15; S.box(x, T(x, s * W * 0.3) + 0.004, s * W * 0.3, 0.12, 0.012, 0.07, M.tan, { b: 0.004, ry: s * 0.3 }); S.box(x + 0.14, T(x + 0.14, s * W * 0.28), s * W * 0.28, 0.04, 0.05, 0.03, M.red, { b: 0.006 }); }
+      for (const s of [-1, 1]) { const x = cx - L * 0.15; S.box(x, T(x, s * W * 0.3) + 0.004, s * W * 0.3, 0.12, 0.012, 0.07, M.tan, { b: 0, ry: s * 0.3 }); S.box(x + 0.14, T(x + 0.14, s * W * 0.28), s * W * 0.28, 0.04, 0.05, 0.03, M.red, { b: 0 }); }
       if (!air) for (const s of [-1, 1]) { const x = cx + L * 0.06; S.torus(x, T(x, s * W * 0.38) + 0.03, s * W * 0.38, 0.05, 0.02, M.rubber, { rx: Math.PI / 2, seg: 6, n: 12 }); }
       if (!zep) flag(cx - L * 0.3, 0, air ? 0.2 : 0.28, N.field);
     } else if (n === 'hollowmere') {
@@ -2136,7 +2861,52 @@ var MC = globalThis.MC || (globalThis.MC = {});
       for (const s of [-1, 1]) { const z = s * W * 0.22, y = T(x, z); S.cyl(x, y, z, 0.04, 0.09, CHEM, { seg: 8 }); S.ball(x, y + 0.09, z, 0.04, N.lamp, { seg: 7, rows: 5, half: true }); S.rod([x, y + 0.07, z], [x + 0.14, y + 0.02, z * 0.4], 0.008, M.rubber); }
       if (!air) line(4, b.x0 + L * 0.3, b.x1 - L * 0.3, W * 0.42, (x, z) => S.rod([x, T(x, z), z], [x + 0.03, T(x, z) + 0.14, z - 0.02], 0.005, REED, { r2: 0.002 }));
     } else if (n === 'tundrak') {
-      for (const s of [-1, 1]) line(5, cx - L * 0.3, cx + L * 0.2, s * W * (zep ? 0.0 : 0.36), (x, z) => { if (zep && s < 0) return; S.box(x, T(x, z) + 0.002, z, 0.09, 0.012, 0.04, SNOW, { b: 0.004 }); S.cone(x, T(x, z) - 0.05, z + s * 0.02, 0.014, 0.06, M.ice, { rx: Math.PI, seg: 4 }); });
+      for (const s of [-1, 1]) line(5, cx - L * 0.3, cx + L * 0.2, s * W * (zep ? 0.0 : 0.36), (x, z) => { if (zep && s < 0) return; S.box(x, T(x, z) + 0.002, z, 0.09, 0.012, 0.04, SNOW, { b: 0 }); S.cone(x, T(x, z) - 0.05, z + s * 0.02, 0.014, 0.06, M.ice, { rx: Math.PI, seg: 4 }); });
+    }
+  }
+  // Iron Dominion nation architecture on every building 2x2 and larger: each nation builds in its own idiom
+  const ETENT = mat('#a98a52', 0.95, 0, 0, 0, 3), ETENT2 = mat('#8a4a2c', 0.95, 0, 0, 0, 3), ETENT3 = mat('#c2a26a', 0.95, 0, 0, 0, 3), EMOSS = mat('#3d4a1c', 1, 0, 0, 0, 5), EPLANK = mat('#4a3a26', 0.95, 0, 0, 0, 6), EPUDDLE = mat('#1b2a24', 0.12, 0.5, 0, 0, 5), ESTONE = mat('#5d5a54', 0.96, 0, 0, 0, 1), ECAP = mat('#6a1812', 0.7, 0.3, 0, 0, 5);
+  function emberNation(S, n, w, d) {
+    const hx = w / 2, hz = d / 2, N = natMats(n);
+    if (n === 'varkos') { // fortress state: round stone bastions with crenels and iron-plated roofs, heraldic banners
+      for (const [sx, sz, r, hh] of [[-1, 1, 0.21, 0.62], [1, 1, 0.21, 0.62], [-1, -1, 0.17, 0.5], [1, -1, 0.17, 0.5]]) {
+        const x = sx * (hx - 0.12), z = sz * (hz - 0.12);
+        S.cyl(x, 0.06, z, r, hh, ESTONE, { r2: r * 0.9, seg: 10 }); S.cyl(x, 0.06 + hh, z, r * 1.18, 0.06, M.ironD, { seg: 10 }); eCrenel(S, x, 0.12 + hh, z, r * 1.08, 8, ESTONE);
+        S.cone(x, 0.18 + hh, z, r * 0.9, 0.3, ECAP, { seg: 10 }); S.box(x + sx * 0.0, 0.06 + hh * 0.6, z + sz * r * 0.92, 0.04, 0.12, 0.02, M.orange, { b: 0 });
+      }
+      for (const s of [-1, 1]) { S.rod([s * (hx * 0.45), 0.06, hz - 0.1], [s * (hx * 0.45), 1.0, hz - 0.1], 0.018, M.ironD, { seg: 4 }); S.rod([s * (hx * 0.45), 0.96, hz - 0.1], [s * (hx * 0.45) + 0.2, 0.96, hz - 0.1], 0.012, M.ironD, { seg: 3 }); eBanner(S, s * (hx * 0.45) + 0.1, 0.58, hz - 0.1, 0.17, 0.38); }
+      for (let i = 0; i < 6; i++) S.box(-hx + 0.6 + i * (w - 1.2) / 5, 0.07, -hz + 0.1, 0.2, 0.12, 0.08, ESTONE, { b: 0 });
+    } else if (n === 'ashkar') { // desert raiders: patched canvas awnings, lashed spares, scrap armour, tattered flag
+      const awn = (x, z, ww, dd, rz, ry, m) => { S.box(x, 0.5, z, ww, 0.025, dd, m, { rz, ry, b: 0 }); for (const sx of [-1, 1]) for (const sz of [-1, 1]) S.rod([x + sx * ww * 0.42, 0.07, z + sz * dd * 0.45], [x + sx * ww * 0.45, 0.46 + (rz > 0 ? sx * -0.08 : sx * 0.08), z + sz * dd * 0.45], 0.012, M.wood, { seg: 4 }); S.box(x + 0.05, 0.512, z - 0.08, ww * 0.35, 0.012, dd * 0.4, ETENT2, { rz, ry, b: 0 }); };
+      awn(-hx + 0.28, -0.1, 0.5, d * 0.45, 0.28, 0, ETENT); awn(hx * 0.45, hz - 0.2, w * 0.3, 0.36, -0.12, 0, ETENT3);
+      for (let i = 0; i < 4; i++) S.cyl(hx - 0.32, 0.08 + i * 0.07, hz * 0.2, 0.1, 0.065, M.rubber, { seg: 10 }); S.cyl(hx - 0.32, 0.08, hz * 0.2, 0.05, 0.3, M.metal, { seg: 6 });
+      for (let i = 0; i < 6; i++) S.box(-hx + 0.45 + (i % 3) * 0.1, 0.08 + (i >> 1) * 0.09, hz - 0.26, 0.08, 0.09, 0.05, i & 1 ? M.redG : M.olive, { b: 0 });
+      for (let i = 0; i < 7; i++) { const px = (hash(i, w, 71) - 0.5) * (w - 0.8), pz = (hash(i, d, 72) - 0.5) * (d - 0.8), y = topAt(S.G, px, pz, 0.1); S.box(px, y + 0.003, pz, 0.14 + hash(i, 1, 73) * 0.2, 0.012, 0.12 + hash(i, 2, 74) * 0.14, i % 3 === 0 ? M.tan : i % 3 === 1 ? M.rust : M.ironL, { ry: i * 1.3, b: 0 }); }
+      S.rod([hx - 0.1, 0.06, -hz + 0.1], [hx - 0.1, 1.7, -hz + 0.1], 0.02, M.wood, { seg: 4 }); S.rod([hx - 0.1, 1.55, -hz + 0.1], [hx - 0.45, 1.6, -hz + 0.1], 0.012, M.wood, { seg: 3 });
+      S.box(hx - 0.28, 1.4, -hz + 0.1, 0.34, 0.28, 0.01, N.field, { b: 0, anim: [5, 0, 0] }); S.cone(hx - 0.1, 1.7, -hz + 0.1, 0.03, 0.1, EBONE, { seg: 4 });
+      for (let i = 0; i < 4; i++) S.ico(-hx + 0.15 + hash(i, 1, 75) * (w - 0.3), 0.04, hz - 0.12 - hash(i, 2, 76) * 0.2, 0.14, M.tan, { sy: 0.35, rx: i });
+    } else if (n === 'hollowmere') { // marsh covens: stilted walkway and lab pod, chemical tanks with hoses, reeds, moss and puddles
+      for (const sx of [-1, 1]) for (const z of [hz - 0.45, hz - 0.15]) S.rod([sx * (w * 0.3), 0.04, z], [sx * (w * 0.3), 0.26, z], 0.018, M.wood, { seg: 4 });
+      S.box(0, 0.26, hz - 0.3, w * 0.62, 0.03, 0.34, EPLANK, { b: 0 }); for (let i = 0; i < 6; i++) S.box(-w * 0.3 + i * w * 0.12, 0.285, hz - 0.3, 0.012, 0.01, 0.34, M.black, { b: 0 });
+      S.rod([-w * 0.3, 0.3, hz - 0.14], [w * 0.3, 0.3, hz - 0.14], 0.012, M.rust, { seg: 3 });
+      const px = hx - 0.35, pz = -hz + 0.4;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) S.rod([px + sx * 0.17, 0.04, pz + sz * 0.17], [px + sx * 0.15, 0.78, pz + sz * 0.15], 0.018, EPLANK, { seg: 4 });
+      S.box(px, 0.78, pz, 0.42, 0.26, 0.42, M.olive, { b: 0.03 }); S.box(px, 1.04, pz, 0.48, 0.04, 0.48, M.rust, { b: 0 }); S.box(px, 0.86, pz + 0.215, 0.24, 0.1, 0.01, M.green, { b: 0 }); S.rod([px - 0.2, 0.04, pz + 0.3], [px - 0.2, 0.78, pz + 0.18], 0.01, M.wood, { seg: 3 });
+      for (let i = 0; i < 3; i++) { const tx = -hx + 0.3 + i * 0.2, tz = hz - 0.55; S.cyl(tx, 0.06, tz, 0.08, 0.34, CHEM, { seg: 8 }); S.cyl(tx, 0.4, tz, 0.07, 0.025, M.green, { seg: 8 }); S.cyl(tx, 0.08, tz, 0.09, 0.03, M.gun, { seg: 8 }); }
+      S.rod([-hx + 0.3, 0.38, hz - 0.55], [-hx + 0.1, 0.45, hz - 0.1], 0.012, M.rubber, { seg: 3 }); S.rod([-hx + 0.5, 0.38, hz - 0.55], [-hx + 0.7, 0.2, hz - 0.2], 0.012, M.rubber, { seg: 3 });
+      for (let k = 0; k < 4; k++) { const rx = k < 2 ? -hx + 0.1 + k * 0.1 : hx - 0.12 - (k - 2) * 0.1, rz = -hz * 0.1 + k * 0.1; for (let j = 0; j < 4; j++) S.cone(rx + (j - 1.5) * 0.025, 0.05, rz + (j & 1) * 0.03, 0.008, 0.4 + (j % 3) * 0.12, REED, { seg: 3, rz: (j - 1.5) * 0.08 }); }
+      for (let i = 0; i < 5; i++) { const px2 = (hash(i, w, 81) - 0.5) * (w - 0.9), pz2 = (hash(i, d, 82) - 0.5) * (d - 0.9); S.ico(px2, topAt(S.G, px2, pz2, 0.1) + 0.005, pz2, 0.1 + hash(i, 3, 83) * 0.09, EMOSS, { sy: 0.3, rx: i }); }
+      for (let i = 0; i < 3; i++) S.cyl(-hx * 0.2 + i * 0.5, 0.062, -hz + 0.35 + (i & 1) * 0.25, 0.2 + i * 0.04, 0.006, EPUDDLE, { seg: 8 });
+    } else if (n === 'tundrak') { // frozen coast: snow caps, icicles, drifts, frosted rims
+      for (let gx = -hx + 0.3; gx < hx - 0.2; gx += 0.34) for (let gz = -hz + 0.3; gz < hz - 0.2; gz += 0.34) {
+        const px = gx + (hash(gx * 9, gz * 9, 91) - 0.5) * 0.1, pz = gz + (hash(gx * 9, gz * 9, 92) - 0.5) * 0.1, y = topAt(S.G, px, pz, 0);
+        if (y > 0.4 && y < 1.7 && hash(gx * 7, gz * 7, 93) > 0.3) S.box(px, y, pz, 0.2 + hash(px * 9, pz * 9, 94) * 0.14, 0.04, 0.2 + hash(px * 9, pz * 9, 95) * 0.14, SNOW, { b: 0 });
+      }
+      for (let i = 0; i < 9; i++) { const x = -hx * 0.8 + i * hx * 1.6 / 8, y = topAt(S.G, x, hz * 0.88, 0.2); S.cone(x, y - 0.1, hz * 0.88, 0.018, 0.1 + hash(i, 5, 96) * 0.08, M.ice, { rx: Math.PI, seg: 4 }); }
+      for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1], [0, 1]]) S.ball(sx * (hx - 0.18), 0.06, sz * (hz - 0.2), 0.22, SNOW, { half: true, sy: 0.45, seg: 8, rows: 4 });
+      S.box(0, 0.062, hz - 0.03, w - 0.3, 0.012, 0.05, SNOW, { b: 0 }); for (const s of [-1, 1]) S.box(s * (hx - 0.03), 0.062, 0, 0.05, 0.012, d - 0.3, SNOW, { b: 0 });
+      S.rod([-hx + 0.3, 0.55, -hz + 0.02], [hx - 0.3, 0.55, -hz + 0.02], 0.025, M.ice, { seg: 4 }); S.rod([-hx + 0.3, 0.4, -hz + 0.02], [hx - 0.3, 0.4, -hz + 0.02], 0.02, M.ice, { seg: 4 });
+      for (let i = 0; i < 5; i++) S.cone(hx - 0.3 + (hash(i, 1, 97) - 0.5) * 0.4, 0.06, hz - 0.35 + (hash(i, 2, 98) - 0.5) * 0.3, 0.035, 0.18 + hash(i, 3, 99) * 0.12, M.ice, { seg: 4, rz: (i - 2) * 0.08 });
     }
   }
   function nationDress(a, key, d, n) {
@@ -2171,15 +2941,17 @@ var MC = globalThis.MC || (globalThis.MC = {});
       for (const s of [-1, 1]) S.box(s * 0.36, 0.06, 0.36, 0.09, 0.14, 0.09, N.trim);
       return;
     }
+    if (FAC === 'm' && !d.water) { vgBuildingDress(S, n, d, w, h); return; }
     const rx = -w * 0.22, rz = -h * 0.18;
-    rig(S, n, rx, topAt(S.G, rx, rz, 0.08), rz, FAC === 'm' ? 2.1 : 1.6);
-    badge(S, n, w * 0.17, topAt(S.G, w * 0.17, h * 0.08, 0.1), h * 0.08, 0.24);
+    rig(S, n, rx, topAt(S.G, rx, rz, 0.08), rz, FAC === 'm' ? 2.1 : 1.05);
+    badge(S, n, w * 0.17, topAt(S.G, w * 0.17, h * 0.08, 0.1), h * 0.08, FAC === 'e' ? 0.15 : 0.24);
     if (!d.water) {
-      standard(S, n, -w / 2 + 0.14, 0.08, h / 2 - 0.14, 1.35); teamFlag(S, w / 2 - 0.55, 0.08, h / 2 - 0.1, 1.25);
-      S.box(-w * 0.04, 0.07, h / 2 - 0.08, w * 0.56, 0.07, 0.13, M.team, { b: 0.012 });
-      rig(S, n, w / 2 - 0.3, 0.09, -h / 2 + 0.32, 0.9); rig(S, n, -w / 2 + 0.28, 0.09, 0.1, 0.7);
+      standard(S, n, -w / 2 + 0.14, 0.08, h / 2 - 0.14, 1.35); teamFlag(S, w / 2 - 0.55, 0.08, h / 2 - 0.1, FAC === 'e' ? 1.05 : 1.25, FAC === 'e' ? 0.62 : 1);
+      S.box(-w * 0.04, 0.07, h / 2 - 0.08, w * (FAC === 'e' ? 0.3 : 0.56), FAC === 'e' ? 0.035 : 0.07, FAC === 'e' ? 0.05 : 0.13, M.team, { b: FAC === 'e' ? 0 : 0.012 });
+      if (FAC !== 'e') { rig(S, n, w / 2 - 0.3, 0.09, -h / 2 + 0.32, 0.9); rig(S, n, -w / 2 + 0.28, 0.09, 0.1, 0.7); }
     } else for (const s of [-1, 1]) standard(S, n, s * 1.13 - 0.1, 0.25, 1.1, 1.1);
-    for (const s of [-1, 1]) S.box(s * (w / 2 - 0.07), 0.07, 0, 0.11, 0.07, h * 0.55, M.team, { b: 0.012 });
+    if (FAC === 'e') emberNation(S, n, w, h);
+    else for (const s of [-1, 1]) S.box(s * (w / 2 - 0.07), 0.07, 0, 0.11, 0.07, h * 0.55, M.team, { b: 0.012 });
   }
   // stamp the nation's paint index on every paintable vertex (read by the shader)
   function paint(parts, d, n) {
@@ -2202,7 +2974,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
   function model(key) {
     let m = cache.get(key);
     if (m) return m;
-    const lo = key.endsWith('~'), k0 = lo ? key.slice(0, -1) : key, hs = k0.indexOf('#'), variant = hs < 0 ? 0 : +k0.slice(hs + 1), k1 = hs < 0 ? k0 : k0.slice(0, hs);
+    const lo = key.endsWith('~~') ? 2 : key.endsWith('~') ? 1 : 0, k0 = lo ? key.replace(/~+$/, '') : key, hs = k0.indexOf('#'), variant = hs < 0 ? 0 : +k0.slice(hs + 1), k1 = hs < 0 ? k0 : k0.slice(0, hs);
     const at = k1.indexOf('@'), id = at < 0 ? k1 : k1.slice(0, at), nation = at < 0 ? '' : k1.slice(at + 1);
     const d = MC.DEFS[id];
     m = makeModel((a) => {
@@ -2213,7 +2985,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       else if (id === 'wallarm:e' || id === 'wallarm:m') wallArm(a, S, id.endsWith('e'));
       else if (CR[id]) (CR[id].quad ? FIG.dog : FIG.soldier)(a, Object.assign({ nation, variant, lo, faction: d ? d.faction : 'meadow', champ: !!(d && d.champion) }, CR[id]), id);
       else if (UNIT[id]) UNIT[id](a);
-      else if (BUILD[id]) { const K = kit(S); if (!(d.water || d.size[0] === 1 || /depot|bunker/.test(id))) K.pad(d.size[0], d.size[1], d.faction); BUILD[id](a, S, K); if (!d.water && d.role !== 'wall') dress(S, K, d, id); }
+      else if (BUILD[id]) { S.lean = true; const K = kit(S); if (!(d.water || d.size[0] === 1 || /depot|bunker/.test(id))) K.pad(d.size[0], d.size[1], d.faction); BUILD[id](a, S, K); if (!d.water && d.role !== 'wall' && FAC !== 'm') dress(S, K, d, id); }
       else if (PROP[id]) PROP[id](a, S);
       else if (d && d.kind === 'building') { const K = kit(S); K.pad(d.size[0], d.size[1], d.faction); K.block(0, 0, d.size[0] * 0.75, 0.7, d.size[1] * 0.7, M.conc); S.box(0, 0.8, 0, d.size[0] * 0.5, 0.05, 0.2, M.team); }
       else { S.box(0, 0.05, 0, 0.7, 0.3, 0.45, M.iron); S.box(0, 0.35, 0, 0.3, 0.1, 0.3, M.team); }
@@ -2221,9 +2993,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
       if (nation && !CR[id]) { nationDress(a, id, d, nation); if (!(d && d.champion)) paint(a.parts, d, nation); }
       FAC = '';
     });
-    cache.set(key, m);
+    cache.set(key, m);/*TRIDBG*/ (window.__tris || (window.__tris = {}))[key] = m.parts.reduce((t, p) => t + p.geo.attributes.position.count / 3, 0);
     return m;
   }
+  MC.modelTris = (key) => model(key).parts.reduce((t, p) => t + p.geo.attributes.position.count / 3, 0); // debug: triangle count of a model key
 
   // ---------------------------------------------------------------- textures and materials
   // CC0 photo textures (assets/textures.js). Flat fallbacks are used until they decode, or if missing.
@@ -2418,14 +3191,15 @@ var MC = globalThis.MC || (globalThis.MC = {});
             float t = texture2D(uNoise, pu * 0.75 + p.y * 0.3).b;
             base = vec3(0.03, 0.026, 0.025); pat = vec3(0.012, 0.009, 0.009); tri = vec3(0.09, 0.045, 0.03); m = smoothstep(0.47, 0.5, t); m2 = smoothstep(0.62, 0.7, tB) * 0.8;
             seam = 1.0 - smoothstep(0.0, 0.024, abs(t - 0.485));
-          } else if (nat == 3.0) { // norvale: pale industrial two-tone, panel blocks, hazard chevrons
-            vec2 q = pu * vec2(1.3, 1.1); vec2 cell = floor(q);
+          } else if (nat == 3.0) { // norvale: soot-black gunmetal undercoat, dirty off-white plates (about a third), chipped, hazard chevrons
+            vec2 q = pu * vec2(3.4, 2.7); vec2 cell = floor(q);
             float hz = figHash(vec3(cell, 2.0));
-            base = vec3(0.6, 0.63, 0.58); pat = vec3(0.3, 0.38, 0.34); tri = vec3(0.7, 0.52, 0.04);
-            m = step(0.5, figHash(vec3(cell, 7.0))) * 0.9;
+            base = vec3(0.05, 0.057, 0.062); pat = vec3(0.21, 0.225, 0.215); tri = vec3(0.34, 0.24, 0.02);
+            m = step(0.7, figHash(vec3(cell, 7.0))) * (flatTop ? 0.6 : 0.9) * (1.0 - smoothstep(0.5, 0.7, tB) * 0.95);
+            m2 = smoothstep(0.6, 0.78, tA) * 0.55;
             vec2 f = fract(q);
-            float chev = step(0.5, fract((pu.x + pu.y) * 5.0)) * step(f.y, 0.1) * step(0.8, hz) * (flatTop ? 0.0 : 1.0);
-            if (chev > 0.5) { base = mix(vec3(0.03,0.03,0.028), vec3(0.72,0.54,0.05), step(0.5, fract((pu.x + pu.y) * 5.0 + 0.5))); m = 0.0; }
+            float chev = step(0.5, fract((pu.x + pu.y) * 5.0)) * step(f.y, 0.1) * step(0.84, hz) * (flatTop ? 0.0 : 1.0);
+            if (chev > 0.5) { base = mix(vec3(0.02,0.02,0.018), vec3(0.5,0.36,0.03), step(0.5, fract((pu.x + pu.y) * 5.0 + 0.5))); m = 0.0; m2 = 0.0; }
           } else if (nat == 4.0) { // meridian: navy / teal / slate-blue sea splinter
             vec2 q = vec2(p.x + p.y * 1.2 + p.z * 0.9, p.x * 0.3 - p.z) + (texture2D(uNoise, pu * 0.5).rg - 0.5) * 0.35;
             base = vec3(0.012, 0.03, 0.06); pat = vec3(0.012, 0.11, 0.12); tri = vec3(0.16, 0.2, 0.25);
@@ -2445,11 +3219,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
             float reed = texture2D(uNoise, vec2((p.x + p.z) * 5.5, p.y * 0.35 + tA * 0.2)).g;
             base = vec3(0.07, 0.085, 0.032); pat = vec3(0.19, 0.2, 0.05); tri = vec3(0.025, 0.035, 0.016);
             m = smoothstep(0.5, 0.58, texture2D(uNoise, pu * 1.2 + p.y * 0.6 + 0.3).r); m2 = smoothstep(0.62, 0.72, reed) * (flatTop ? 0.25 : 0.8);
-          } else {                 // tundrak: worn winter whitewash over dark iron, chipped and frost-rimed
+          } else {                 // tundrak: dark chipped ironwork, ragged frost and ice crust only on top faces and in the crevices
             float t = texture2D(uNoise, pu * 1.2).g;
-            base = vec3(0.045, 0.05, 0.058); pat = vec3(0.62, 0.68, 0.72); tri = vec3(0.3, 0.4, 0.48);
-            m = clamp(smoothstep(0.35, 0.7, vObjN.y) * 0.5 + smoothstep(0.34, 0.5, t) * 0.8 + 0.15, 0.0, 1.0) * (1.0 - smoothstep(0.7, 0.82, tB) * 0.9);
-            m2 = smoothstep(0.7, 0.9, tA) * 0.5 * (1.0 - m);
+            base = vec3(0.03, 0.034, 0.04); pat = vec3(0.27, 0.36, 0.43); tri = vec3(0.2, 0.09, 0.045);
+            float rim = smoothstep(0.5, 0.95, vObjN.y) * smoothstep(0.42, 0.7, tA * 0.6 + t * 0.4);   // broad rime crust on upward faces, soft-edged
+            m = rim * 0.8 + smoothstep(0.7, 0.9, texture2D(uNoise, vec2(pu.x * 0.5, pu.y * 5.0)).g) * 0.18 * (1.0 - rim);  // plus faint icy drip streaks
+            m = clamp(m, 0.0, 1.0);
+            m2 = smoothstep(0.5, 0.75, tB * 0.5 + tA * 0.5) * 0.85 * (1.0 - m);   // rust-bloom bleeding through the dark iron
           }
           base = mix(base, tri, m2 * (1.0 - m));
           float cover = (big ? 0.62 : k == 1.0 ? 0.6 : 0.86) * (1.0 - team);
@@ -2458,6 +3234,13 @@ var MC = globalThis.MC || (globalThis.MC = {});
           // roofs stay calmer than walls, so the shape of a building reads
           if (big && flatTop) m = mix(m, 0.3, 0.55);
           alb = mix(alb, mix(base, pat, m) * shade, cover);
+          if (nat == 3.0 || nat == 8.0) {  // grim weathering: soot, oil streaks and grime pooled low, scuffed bare metal
+            float g1 = texture2D(uNoise, pu * 2.3 + 0.7).r, g2 = texture2D(uNoise, vec2(pu.x * 5.0 + p.z, pu.y * 0.3)).g;
+            float low = 1.0 - smoothstep(0.0, 0.55, vObj.y);
+            alb *= 1.0 - (smoothstep(0.4, 0.8, g1) * 0.4 + smoothstep(0.5, 0.85, g2) * 0.22 + low * 0.2) * (1.0 - team);
+            alb = mix(alb, vec3(0.03, 0.022, 0.016), smoothstep(0.72, 0.9, g2) * 0.35 * (1.0 - team));
+            rough = mix(rough, 0.9, 0.5 * cover); metal = mix(metal, 0.35, 0.4 * cover);
+          }
           alb = mix(alb, vec3(3.2, 0.7, 0.03), seam * (1.0 - team) * 0.8);
           metal *= 1.0 - cover * 0.6; rough = mix(rough, 0.68, cover * 0.6);
         }
@@ -3748,7 +4531,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const d = MC.DEFS[type];
       return d && d.cat === 'air' ? 1.25 : 1.34;
     };
-    const figureKey = (type, nation, id) => vid(type, nation) + '#' + (id % 3) + (camera.zoom < 0.7 || crowd > 120 ? '~' : ''); // light models when zoomed out or crowded
+    const figureKey = (type, nation, id) => vid(type, nation) + '#' + (id % 3) + (camera.zoom < 0.6 || crowd > 130 ? '~~' : camera.zoom < 0.85 || crowd > 45 ? '~' : ''); // light models when zoomed out or crowded
     let crowd = 0, crowdNow = 0; // infantry drawn last frame and this frame
     // remember every entity so that its disappearance can be animated
     function trackEntities(game, pid) {

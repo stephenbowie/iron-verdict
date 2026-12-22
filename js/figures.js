@@ -77,12 +77,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
       ember: { suit: '#66583e', camo: 11, gear: '#4e3b2a', helm: '#4a4a34', head: 'steel' },
       skarn: { suit: '#4a545e', camo: 11, gear: '#262b32', helm: '#394350', head: 'visor', glow: '#5ac8ff', scarf: '#2c3640', rope: true },
       caldera: { suit: '#2e2624', camo: 13, gear: '#171312', helm: '#1c1817', head: 'visor', glow: '#ff6a10', scarf: '#4a1c10', heat: true },
-      norvale: { suit: '#aab2a2', camo: 12, gear: '#50604e', helm: '#cfd4c6', head: 'visor', glow: '#6cffb4', headset: true, hazard: true },
+      norvale: { suit: '#4a4e4a', camo: 12, gear: '#1c211f', helm: '#8a8466', head: 'visor', glow: '#6cffb4', headset: true, hazard: true },
       meridian: { suit: '#253a4c', camo: 12, gear: '#141e28', helm: '#1d4a52', head: 'visor', glow: '#40f0e0', scarf: '#c8ccc4', vest: true },
       varkos: { suit: '#58534a', camo: 15, gear: '#2e211d', helm: '#34322f', head: 'ember_varkos', band: '#7c1a14' },
       ashkar: { suit: '#a98a5c', camo: 12, gear: '#5a4328', helm: '#bfa26a', head: 'ember_ashkar' },
       hollowmere: { suit: '#3f4a22', camo: 11, gear: '#262414', helm: '#2a2e18', head: 'ember_hollowmere' },
-      tundrak: { suit: '#aab2ba', camo: 11, gear: '#4e545c', helm: '#d9dde1', head: 'ember_tundrak' },
+      tundrak: { suit: '#3a4046', camo: 11, gear: '#22262a', helm: '#2e3238', head: 'ember_tundrak' },
     };
 
     // ---------------------------------------------------------------- roster
@@ -102,10 +102,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
       e_bomber: { gun: 'launcher', head: 'steel', pack: 'rockets', goggles: '#ff9020' },
       e_mind: { gun: 'psi', head: 'skull', suit: '#4a2830', camo: 15, gear: '#1e1618', coat: true, pack: 'none' },
       e_hero: { gun: 'carbine', head: 'peak', suit: '#5a3c30', camo: 15, gear: '#1c1614', coat: true, pack: 'none', medals: true, bulk: 1.1, s: 1.1 },
-      u_blight: { gun: 'sprayer', head: 'steel', mask: true, suit: '#5a622e', camo: 11, gear: '#2c2c1a', helm: '#3c4220', pack: 'tanks', coat: true, bulk: 1.15, s: 1.06 },
+      u_blight: { gun: 'sprayer', head: 'ember_hollowmere', suit: '#5a622e', camo: 11, gear: '#2c2c1a', helm: '#3c4220', pack: 'tanks', coat: true, bulk: 1.15, s: 1.06 },
       c_vane: { gun: 'pistol', head: 'peak', suit: '#2a3548', camo: 15, gear: '#12161e', coat: true, pack: 'none', cape: '#6e1e2a', medals: true, epaulettes: true, hair: '#8a8478' },
       c_roe: { gun: 'sprayer', head: 'weld', suit: '#3a2018', camo: 15, gear: '#161214', pack: 'tanks', armour: true, bulk: 1.18, apron: true },
-      c_quinn: { gun: 'arc', head: 'bare', suit: '#b8c0c6', camo: 15, gear: '#4a5a68', coat: true, pack: 'cells', headset: true, goggles: '#30d8ff', hair: '#6a2c18', bulk: 0.94 },
+      c_quinn: { gun: 'arc', head: 'bare', suit: '#2c353c', camo: 15, gear: '#171d22', coat: true, pack: 'cells', headset: true, goggles: '#30d8ff', hair: '#6a2c18', bulk: 0.94 },
       c_marr: { gun: 'carbine', head: 'full', suit: '#1e3038', camo: 12, gear: '#141c20', helm: '#2a3c44', visor: '#ffc050', pack: 'jet', wings: true, scarf: '#a82018' },
       c_korr: { gun: 'hammer', head: 'heavy', suit: '#2c2a28', camo: 15, gear: '#1a1918', helm: '#3a3836', visor: '#ff2a18', armour: true, bulk: 1.45, s: 1.1, pack: 'armourpack' },
       c_sahra: { gun: 'sniper', head: 'veil', suit: '#8a6a40', camo: 12, gear: '#3a2616', helm: '#4a2c1c', pack: 'none', cape: '#7a5030', bulk: 0.92 },
@@ -119,8 +119,10 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const v = new THREE.Vector3();
       // smooth tube through rings [x, y, z, ra, rb, w1, w2]; ra = front/back (or up), rb = side
       function loft(code, rings, m, seg) {
-        const n = lo ? Math.max(5, (seg || 10) >> 1) : seg || 10;
-        if (lo && rings.length > 4) rings = rings.filter((r, i) => i === 0 || i === rings.length - 1 || !(i & 1));
+        let mr = 0;
+        const n = lo > 1 ? 4 : lo ? Math.max(5, (seg || 10) >> 1) : (mr = Math.max(...rings.map((r) => Math.max(r[3], r[4]))), mr < 0.03 ? 6 : mr < 0.07 ? 7 : Math.min(seg || 10, 8));
+        if (!lo && rings.length > 8) rings = rings.filter((r, i) => i === 0 || i === rings.length - 1 || i % 3 !== 1);
+        if (lo && rings.length > 4) rings = rings.filter((r, i) => i === 0 || i === rings.length - 1 || (lo > 1 ? i % 3 === 0 : !(i & 1)));
         const P = rings.map((r, i) => {
           const a = rings[Math.max(0, i - 1)], b = rings[Math.min(rings.length - 1, i + 1)];
           const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
@@ -152,6 +154,8 @@ var MC = globalThis.MC || (globalThis.MC = {});
           const k = (j + 1) % n;
           tri([i, j], [i, k], [i + 1, k]); tri([i, j], [i + 1, k], [i + 1, j]);
         }
+        const len = Math.hypot(rings[rings.length - 1][0] - rings[0][0], rings[rings.length - 1][1] - rings[0][1], rings[rings.length - 1][2] - rings[0][2]);
+        if (!lo && rings.length === 2 && len < 0.03) return; // thin bands (hems, stripes, straps): the end caps are never seen
         for (const end of [0, P.length - 1]) {
           const other = end ? end - 1 : 1;
           const dir = new THREE.Vector3().subVectors(centre[end], centre[other]).normalize();
@@ -167,10 +171,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
         }
       }
       const A = (code, w1, w2) => [code, w1 == null ? 1 : w1, w2 || 0];
-      const blob = (code, x, y, z, rx, ry, rz, m, w1, w2, o) => S.ball(x, y, z, rx, m, Object.assign({ seg: lo ? 6 : 9, rows: lo ? 4 : 6, sy: ry / rx, sz: rz / rx, anim: A(code, w1, w2) }, o));
-      const box = (code, x, y, z, sx, sy, sz, m, o, w1, w2) => S.box(x, y - sy / 2, z, sx, sy, sz, m, Object.assign({ anim: A(code, w1, w2), b: lo ? 0 : Math.min(0.012, Math.min(sx, sy, sz) * 0.3) }, o));
-      const rod = (code, a, b, r, m, o) => S.rod(a, b, r, m, Object.assign({ anim: A(code), seg: lo ? 4 : 7 }, o));
-      return { loft, blob, box, rod, A };
+      // perf: facet counts scale with the part's size (a 1 cm stud does not need 100 triangles)
+      const blob = (code, x, y, z, rx, ry, rz, m, w1, w2, o) => { const rm = Math.max(rx, ry, rz), sm = rm < 0.016, md = rm < 0.034; if (rm < 0.007 || lo && rm < (lo > 1 ? 0.05 : 0.026)) return S; return S.ball(x, y, z, rx, m, Object.assign({ seg: lo ? (md ? 4 : 6) : sm ? 4 : md ? 5 : 7, rows: lo ? (md ? 3 : 4) : sm ? 2 : md ? 3 : 4, sy: ry / rx, sz: rz / rx, anim: A(code, w1, w2) }, o)); };
+      const box = (code, x, y, z, sx, sy, sz, m, o, w1, w2) => { const mn = Math.min(sx, sy, sz); if (lo && Math.max(sx, sy, sz) < (lo > 1 ? 0.11 : 0.05)) return S; return S.box(x, y - sy / 2, z, sx, sy, sz, m, Object.assign({ anim: A(code, w1, w2), b: lo || mn < 0.07 ? 0 : Math.min(0.012, mn * 0.3) }, o)); };
+      const rod = (code, a, b, r, m, o) => lo && r < (lo > 1 ? 0.02 : 0.011) ? S : S.rod(a, b, r, m, Object.assign({ anim: A(code), seg: lo ? 4 : r < 0.011 ? 4 : r < 0.02 ? 5 : 6 }, o));
+      return { loft, blob, box, rod, A, lo };
     }
 
     // two-segment arm from shoulder to hand
@@ -181,6 +186,12 @@ var MC = globalThis.MC || (globalThis.MC = {});
       const w = r(el, hand, 0.86, 0);
       T.rod(code, [w[0], w[1], w[2]], r(el, hand, 0.95, 0).slice(0, 3), 0.029 * k, cuff, {});
       T.blob(code, hand[0], hand[1], hand[2], 0.033, 0.028, 0.027, glove);
+      if (!T.lo) {   // hard-knuckle gauntlet: knuckle plate, thumb and finger ridge so hands read when zoomed in
+        const hs = Math.sign(sh[2]) || 1;
+        T.box(code, hand[0] + 0.014, hand[1] + 0.012, hand[2], 0.016, 0.01, 0.04, glove, { b: 0 });
+        T.rod(code, [hand[0] - 0.005, hand[1] - 0.005, hand[2] - hs * 0.025], [hand[0] + 0.024, hand[1] + 0.006, hand[2] - hs * 0.018], 0.0085, glove, { seg: 4 });
+        T.box(code, hand[0] + 0.02, hand[1] - 0.004, hand[2], 0.012, 0.004, 0.04, cuff, { b: 0 });
+      }
       // shoulder patch in the player's colour
       const s = Math.sign(sh[2]), p = r(sh, el, 0.42, 0);
       T.box(code, p[0], p[1] + 0.006, p[2] + s * 0.037 * k, 0.052, 0.052, 0.012, TEAM);
@@ -194,6 +205,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
       T.loft(code, [ring(0, 0.135, 0.039, 0.038, 1, 1), ring(0.002, 0.09, 0.037, 0.036, 1, 1), ring(0.012, 0.045, 0.047, 0.04, 1, 1)], BOOT, 9);
       T.loft(code, [[-0.035, 0.035, z(0.035), 0.03, 0.036, 1, 1], [0.02, 0.036, z(0.035), 0.034, 0.042, 1, 1], [0.09, 0.028, z(0.035), 0.022, 0.034, 1, 1]], BOOT, 9);
       T.box(code, 0.025, 0.008, z(0.03), 0.145, 0.018, 0.078, SOLE, {}, 1, 1);
+      if (!T.lo) {   // boots: steel toe cap, raised heel block, laced shaft and shin strap
+        T.box(code, -0.03, 0.026, z(0.03), 0.04, 0.03, 0.07, SOLE, { b: 0 }, 1, 1);
+        T.box(code, 0.036, 0.1, z(0.1), 0.012, 0.09, 0.02, GUN, { b: 0 }, 1, 1);
+        T.box(code, 0.0, 0.17, z(0.17), 0.09, 0.012, 0.09, GUN, { b: 0 }, 1, 1);
+      }
       T.blob(code, 0.032 * b, 0.285, z(0.285), 0.02, 0.045, 0.036, pad, 1, 0.6);
       if (armour) { T.box(code, 0.062 * b, 0.415, z(0.415), 0.022, 0.11, 0.07 * b, pad, {}, 1, 0); T.box(code, 0.04 * b, 0.185, z(0.185), 0.022, 0.12, 0.062 * b, pad, {}, 1, 1); }
       // thigh pocket
@@ -218,6 +234,11 @@ var MC = globalThis.MC || (globalThis.MC = {});
             T.blob(c, hx - 0.004, hy - 0.004, s * 0.048, 0.012, 0.018, 0.008, skin);
           }
           T.box(c, hx + 0.049, hy - 0.03, 0, 0.006, 0.007, 0.024, C('#7a4438', 5));
+          // hard face: scowling brow ridge, stubbled jaw, cheek scar on some soldiers
+          const brow = C('#2c211b', 5, 0.8);
+          for (const s of [-1, 1]) T.box(c, hx + 0.05, hy + 0.017, s * 0.021, 0.01, 0.007, 0.03, brow, { rx: s * 0.32, b: 0 });
+          T.box(c, hx + 0.03, hy - 0.047, 0, 0.03, 0.016, 0.056, brow, { b: 0 });
+          if ((d.variant || 0) % 3 === 1) T.box(c, hx + 0.047, hy - 0.006, 0.03, 0.004, 0.034, 0.004, C('#8a4a44', 5, 0.5), { rx: 0.6 });
         }
         T.blob(c, hx - 0.012, hy + 0.012, 0, 0.052, 0.058, 0.05, C(hair, 15));
         if (d.beard) { T.blob(c, hx + 0.032, hy - 0.043, 0, 0.028, 0.03, 0.033, C(hair, 15)); T.box(c, hx + 0.05, hy - 0.022, 0, 0.012, 0.01, 0.036, C(hair, 15)); }
@@ -429,7 +450,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
         return hold([0.07, yy - 0.035, z + 0.005], [0.22, yy - 0.02, z - 0.03], [-0.06, 0.67, 0.19], [0.1, 0.65, -0.09], [0.45, yy + 0.02]);
       }
       if (g === 'arc') {
-        const glow = C('#50e0ff', 8, 0.3, 0, 1.6), cu = C('#b06c38', 4, 0.4);
+        const glow = C(d.arcGlow || '#50e0ff', 8, 0.3, 0, 1.6), cu = C('#b06c38', 4, 0.4);
         B(0.1, y - 0.015, gz, 0.2, 0.075, 0.055, GUNL);
         for (const x of [0.23, 0.27, 0.31]) R([x, y - 0.005, gz], [x + 0.018, y - 0.005, gz], 0.038, cu);
         R([0.2, y - 0.005, gz], [0.39, y - 0.005, gz], 0.014, GUN);
@@ -523,7 +544,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
           T.blob(c, -0.03, 0.99, 0.02, 0.03, 0.012, 0.03, C('#4a5a1e', 3, 1), 1, 0, { seg: 5, rows: 3 });
         }
       } else if (nation === 'tundrak') {
-        const fur = C('#b4bbc2', 3, 1), furD = C('#6c7178', 3, 1), frost = C('#f2f7fb', 3, 1);
+        const fur = C('#6a6f76', 3, 1), furD = C('#3a3d42', 3, 1), frost = C('#aab4bc', 3, 1);
         T.loft(c, [[0, 0.934, 0, 0.082, 0.078], [0, 0.966, 0, 0.088, 0.084], [0, 0.995, 0, 0.072, 0.068], [0, 1.014, 0, 0.032, 0.03]], fur, 12);
         T.loft(c, [[0.01, 0.96, 0, 0.092, 0.088], [0.01, 0.945, 0, 0.09, 0.086]], furD, 12);
         for (const s of [-1, 1]) T.loft(c, [[0, 0.95, s * 0.078, 0.042, 0.016], [0, 0.91, s * 0.083, 0.04, 0.02], [-0.006, 0.872, s * 0.077, 0.032, 0.015]], fur, 9);
@@ -617,7 +638,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
           }
         }
       } else if (nation === 'tundrak') {
-        const white = C('#d6dbe0', 3, 1), fur = C('#d9dde1', 3, 1), furD = C('#8d9298', 3, 1), frost = C('#f2f7fb', 3, 1), dk = C('#2a2c30', 4, 0.5);
+        const white = C('#8a9096', 3, 1), fur = C('#6e7378', 3, 1), furD = C('#44474c', 3, 1), frost = C('#aab4bc', 3, 1), dk = C('#2a2c30', 4, 0.5);
         if (!hv) {
           T.loft(c, [ring(-0.012, 0.22, 0.118, 0.15, 0), ring(-0.006, 0.34, 0.1, 0.13, 0), ring(0.0, 0.5, 0.088, 0.116, 0.2), ring(0.004, 0.6, 0.084, 0.108, 0.5)], x.suitMat, 13);   // parka skirt
           T.loft(c, [ring(-0.012, 0.22, 0.121, 0.153, 0), ring(-0.012, 0.25, 0.12, 0.152, 0)], furD, 12);                                                                            // fur hem
@@ -702,7 +723,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
           for (const s of [-1, 1]) { spike(-0.04, 0.84, s * 0.1 * bulk, -0.02, 0.17, s * 0.1, 0.016, steel); T.blob(14, -0.06, 1.015, s * 0.19, 0.018, 0.018, 0.018, glow('#30d8ff', 1.8)); }
         }
         for (let i = 0; i < 4; i++) T.box(14, 0.11 * b, 0.74 - i * 0.012, -0.075 + i * 0.05, 0.008, 0.03, 0.026, C(i & 1 ? '#151515' : '#e8b818', 15, 0.5), { rz: 0.5 });
-        T.box(14, 0.105 * b, 0.68, 0.1, 0.03, 0.05, 0.05, C('#e8e4da', 15, 0.5)); T.box(14, 0.12 * b, 0.68, 0.1, 0.004, 0.012, 0.03, glow('#30d8ff', 1.4));
+        T.box(14, 0.105 * b, 0.68, 0.1, 0.03, 0.05, 0.05, C('#3a4248', 15, 0.5)); T.box(14, 0.12 * b, 0.68, 0.1, 0.004, 0.012, 0.03, glow('#30d8ff', 1.4));
       } else if (key === 'c_marr') {
         // Wing Captain: crest fin helm, swept bladed wings with nav lights, long streaming scarf, harness.
         const ph = C('#1a2630', 4, 0.4);
@@ -805,8 +826,126 @@ var MC = globalThis.MC || (globalThis.MC = {});
       }
     }
 
+    // ---------------------------------------------------------------- special infantry, per nation (SPECIAL role)
+    // Palette overrides so shock troopers, engineers, spies and blight-sprayers do not share one colour scheme.
+    const SPEC = {
+      e_shock: {
+        varkos: { suit: '#2e2a28', gear: '#4a1612', helm: '#34322f', visor: '#ff2a14', arcGlow: '#ff3a18' },
+        ashkar: { suit: '#6a4a2a', gear: '#8a5a2c', helm: '#7a5a34', visor: '#ff8a1a', arcGlow: '#ffa028' },
+        hollowmere: { suit: '#2a3016', gear: '#3c4a1a', helm: '#2a3016', visor: '#a8ff28', arcGlow: '#9cff20' },
+        tundrak: { suit: '#7a828a', gear: '#bcc4cc', helm: '#d6dbe0', visor: '#7fe8ff', arcGlow: '#8ae8ff' },
+      },
+      e_engineer: {
+        varkos: { suit: '#4a2a22', gear: '#2a1a16', helm: '#34322f' },
+        ashkar: { suit: '#a98a5c', gear: '#4a3220', helm: '#7a5a34' },
+        hollowmere: { suit: '#3a4220', gear: '#2a2a16', helm: '#2a2e18' },
+        tundrak: { suit: '#8a929a', gear: '#3a3e44', helm: '#d6dbe0' },
+      },
+      m_spy: {
+        skarn: { suit: '#2e363e', gear: '#1a1e24' }, caldera: { suit: '#201a18', gear: '#120e0e' },
+        norvale: { suit: '#5a6458', gear: '#2a3228' }, meridian: { suit: '#18283a', gear: '#0c141c' },
+      },
+    };
+    const GLOW = { varkos: '#ff2a14', ashkar: '#ff8a1a', hollowmere: '#9cff20', tundrak: '#7fe8ff', skarn: '#5ac8ff', caldera: '#ff6a10', norvale: '#6cffb4', meridian: '#40f0e0' };
+    function special(T, key, nation, x) {
+      const lo = x.lo, bulk = x.bulk, b = x.b, c = 14, px = -0.128 * b;
+      const GL = (e) => C(GLOW[nation] || '#ff3018', 8, 0.2, 0, e || 1.6);
+      const iron = C('#34322f', 4, 0.42), ironD = C('#1c1b1a', 4, 0.5), bone = C('#cfc6ae', 15, 0.8), rubD = C('#161809', 5, 0.6);
+      const spike = (x0, y, z, dx, dy, dz, r, m) => T.rod(c, [x0, y, z], [x0 + dx, y + dy, z + dz], r, m, { r2: 0.002, seg: 5 });
+      const skull = (x0, y, z, s) => {
+        T.blob(c, x0, y, z, 0.016 * s, 0.017 * s, 0.015 * s, bone, 1, 0, { seg: 5, rows: 3 });
+        T.box(c, x0 + 0.011 * s, y - 0.014 * s, z, 0.008 * s, 0.01 * s, 0.014 * s, bone);
+        for (const q of [-1, 1]) T.blob(c, x0 + 0.013 * s, y + 0.002 * s, z + q * 0.006 * s, 0.004 * s, 0.004 * s, 0.004 * s, ironD, 1, 0, { seg: 4, rows: 3 });
+      };
+      if (key === 'e_shock') {
+        for (const s of [-1, 1]) T.rod(c, [px - 0.03, 0.84, s * 0.05], [0.0, 0.872, s * 0.135 * bulk], 0.007, GL(1.3));
+        T.box(c, 0.136 * b, 0.72, 0, 0.006, 0.03, 0.05, GL(1.8));
+        if (nation === 'varkos') {
+          const ox = C('#6a1812', 15, 0.7);
+          for (const s of [-1, 1]) { T.rod(c, [0.0, 0.968, s * 0.075], [-0.025, 1.0, s * 0.15], 0.016, iron, { r2: 0.006, seg: 6 }); T.rod(c, [-0.025, 1.0, s * 0.15], [0.035, 1.085, s * 0.19], 0.012, iron, { r2: 0.002, seg: 5 }); spike(0, 0.88, s * 0.19 * bulk, 0, 0.1, s * 0.05, 0.014, iron); }
+          T.box(c, 0.11 * b, 0.45, 0, 0.012, 0.2, 0.1, ox); T.box(c, 0.116 * b, 0.55, 0, 0.012, 0.014, 0.1, BRASS); skull(0.142 * b, 0.64, 0, 1.0);
+        } else if (nation === 'ashkar') {
+          const cl = C('#bfa26a', 15, 0.96), clD = C('#7a3a22', 15, 0.96), rust = C('#7a4a2a', 4, 0.7);
+          T.loft(c, [[0.02, 0.862, 0, 0.056, 0.054], [0.026, 0.89, 0, 0.056, 0.053], [0.02, 0.912, 0, 0.054, 0.05]], cl, 10);
+          T.loft(c, [[-0.04, 0.92, 0.03, 0.026, 0.05], [-0.12, 0.86, 0.04, 0.018, 0.04], [-0.17, 0.74, 0.045, 0.01, 0.03], [-0.18, 0.64, 0.045, 0.005, 0.02]], clD, 8);
+          T.box(c, 0.138 * b, 0.77, 0.04, 0.012, 0.09, 0.09, rust, { rz: 0.06 }); T.box(c, 0.014, 0.968, 0.04, 0.05, 0.01, 0.05, rust, { rz: 0.15 });
+          if (!lo) { T.rod(c, [0.12, 0.86, -0.07], [0.13, 0.6, 0.08], 0.012, C('#3a2a18', 15, 0.8)); for (const [yy, zz] of [[0.74, 0.02], [0.8, 0.06]]) T.blob(c, 0.145 * b, yy, zz, 0.006, 0.006, 0.006, ironD); }
+        } else if (nation === 'hollowmere') {
+          const tk = C('#5c6430', 15, 0.55), moss = C('#4a5a1e', 3, 1);
+          T.rod(c, [px - 0.08, 0.6, 0], [px - 0.08, 0.9, 0], 0.04, tk, { seg: 9 }); T.rod(c, [px - 0.08, 0.76, 0], [px - 0.08, 0.79, 0], 0.044, GL(1.2), { seg: 9 });
+          T.rod(c, [0.058, 0.895, 0.03], [0.07, 0.86, 0.07], 0.016, iron); T.rod(c, [0.07, 0.86, 0.07], [-0.02, 0.845, 0.1], 0.008, rubD); T.rod(c, [-0.02, 0.845, 0.1], [px - 0.08, 0.86, 0.04], 0.008, rubD);
+          if (!lo) { T.blob(c, 0.0, 0.862, -0.16 * bulk, 0.05, 0.022, 0.04, moss, 1, 0, { seg: 6, rows: 4 }); T.blob(c, 0.0, 1.0, -0.02, 0.05, 0.012, 0.05, moss, 1, 0, { seg: 5, rows: 3 }); }
+          for (const s of [-1, 1]) T.blob(c, 0.06, 0.915, s * 0.03, 0.016, 0.022, 0.018, GL(1.4));
+        } else if (nation === 'tundrak') {
+          const fur = C('#d9dde1', 3, 1), furD = C('#8d9298', 3, 1);
+          T.loft(c, [[0.0, 0.822, 0, 0.082, 0.112], [0.0, 0.852, 0, 0.088, 0.122], [0.004, 0.876, 0, 0.066, 0.086]], fur, 12);
+          for (const s of [-1, 1]) { T.blob(c, 0.0, 0.93, s * 0.075, 0.034, 0.05, 0.02, furD); spike(0.06, 0.88, s * 0.04, 0.03, -0.02, s * 0.01, 0.01, iron); }
+          T.box(c, 0.068, 0.96, 0, 0.012, 0.012, 0.1, ironD);
+          if (!lo) for (const s of [-1, 1]) T.blob(c, 0.0, 0.86, s * 0.17 * bulk, 0.032, 0.012, 0.03, C('#f2f7fb', 3, 1), 1, 0, { seg: 5, rows: 3 });
+        }
+      } else if (key === 'e_engineer') {
+        const steel = C('#6a7078', 4, 0.4);
+        T.rod(c, [px - 0.02, 0.7, 0.085], [0.14, 0.46, 0.115], 0.006, ironD);                                  // tool lanyard
+        if (nation === 'varkos') {
+          const ox = C('#6a1812', 15, 0.7);
+          for (const s of [-1, 1]) spike(0, 0.865, s * 0.17 * bulk, 0, 0.09, s * 0.05, 0.014, iron);
+          T.rod(c, [px - 0.01, 0.9, -0.08], [px - 0.1, 0.58, 0.08], 0.014, iron); T.box(c, px - 0.1, 0.57, 0.08, 0.05, 0.07, 0.07, iron);   // forge hammer
+          T.rod(c, [0.118, 0.8, -0.08], [0.124, 0.58, 0.08], 0.01, ox);
+          for (const s of [-1, 1]) T.box(c, 0.07, 0.99, s * 0.02, 0.03, 0.05, 0.008, ironD, { rz: -0.4 });
+        } else if (nation === 'ashkar') {
+          const cl = C('#bfa26a', 15, 0.96), rust = C('#7a4a2a', 4, 0.7);
+          T.loft(c, [[0.0, 0.935, 0, 0.074, 0.07], [0.0, 0.962, 0, 0.082, 0.078]], cl, 11);
+          if (!lo) for (const s of [-1, 1]) T.blob(c, 0.078, 0.972, s * 0.026, 0.016, 0.016, 0.014, C('#ff8a1a', 8, 0.2, 0, 1.1));   // lifted goggle lenses
+          for (let i = 0; i < 4; i++) T.rod(c, [-0.02, 0.88, 0.11 + i * 0.012], [-0.02 - i * 0.016, 0.88 + 0.02 * i, 0.15 + i * 0.015], 0.006, ironD);
+          T.rod(c, [0.07, 0.56, 0.14], [0.07, 0.4, 0.145], 0.012, steel); T.box(c, 0.07, 0.38, 0.145, 0.024, 0.05, 0.02, steel); T.box(c, -0.03, 0.46, -0.112, 0.05, 0.07, 0.03, rust);
+        } else if (nation === 'hollowmere') {
+          const tk = C('#5c6430', 15, 0.55);
+          T.rod(c, [px - 0.01, 0.6, -0.09], [px - 0.01, 0.86, -0.09], 0.04, tk, { seg: 9 }); T.rod(c, [px - 0.01, 0.73, -0.09], [px - 0.01, 0.755, -0.09], 0.044, GL(1.1), { seg: 9 });
+          T.rod(c, [px - 0.01, 0.86, -0.09], [0.0, 0.86, -0.02], 0.007, rubD); T.rod(c, [0.0, 0.86, -0.02], [0.06, 0.88, 0.03], 0.007, rubD);
+          for (const s of [-1, 1]) T.blob(c, 0.058, 0.9, s * 0.03, 0.014, 0.018, 0.016, GL(1.3));
+        } else if (nation === 'tundrak') {
+          const fur = C('#d9dde1', 3, 1), furD = C('#8d9298', 3, 1);
+          T.loft(c, [[0, 0.935, 0, 0.076, 0.072], [0, 0.968, 0, 0.082, 0.078], [0, 0.99, 0, 0.064, 0.06]], fur, 11);
+          for (const s of [-1, 1]) T.loft(c, [[0, 0.95, s * 0.078, 0.04, 0.016], [0, 0.9, s * 0.084, 0.04, 0.02]], furD, 8);
+          T.box(c, 0.07, 0.986, 0, 0.012, 0.014, 0.1, ironD);
+        }
+      } else if (key === 'e_flak') {
+        // belt-fed: brass-linked ammo belt from the drum across the chest, plus a flak apron
+        if (!lo) for (let i = 0; i < 8; i++) { const t = i / 7; T.blob(c, px + 0.14 * t, 0.715 - 0.03 * Math.sin(t * 3.1), 0.07 + 0.045 * t, 0.012, 0.014, 0.011, BRASS, 1, 0, { seg: 5, rows: 3 }); }
+        T.box(c, 0.1 * b, 0.43, 0, 0.012, 0.12, 0.13 * bulk, nation === 'tundrak' ? C('#5a5e64', 4, 0.4) : iron);
+        for (const s of [-1, 1]) spike(0, 0.865, s * 0.185 * bulk, 0, 0.05, s * 0.03, 0.012, iron);
+      } else if (key === 'e_bomber') {
+        const dyn = C('#8a2418', 15, 0.6), fuse = GL(1.8);
+        for (let i = 0; i < 3; i++) { T.rod(c, [0.1 * b, 0.6, -0.09 + i * 0.05], [0.12 * b, 0.7, -0.09 + i * 0.05], 0.013, dyn, { seg: 6 }); }
+        T.rod(c, [0.126 * b, 0.6, -0.1], [0.126 * b, 0.7, 0.07], 0.004, ironD); T.blob(c, 0.135 * b, 0.69, -0.02, 0.012, 0.012, 0.012, fuse);
+        T.box(c, -0.02, 0.52, 0.12 * bulk, 0.07, 0.09, 0.06, C('#4a3a1c', 15, 0.7)); T.box(c, 0.016, 0.52, 0.12 * bulk, 0.006, 0.03, 0.03, fuse);   // satchel charge
+        for (const s of [-1, 1]) spike(0, 0.865, s * 0.17 * bulk, 0, 0.06, s * 0.04, 0.011, ironD);
+      } else if (key === 'u_blight') {
+        const tk = C('#7a8a28', 15, 0.5);
+        for (const s of [-1, 1]) { T.rod(c, [px - 0.015, 0.9, s * 0.06], [0.04, 0.9, s * 0.1], 0.008, rubD); T.rod(c, [0.04, 0.9, s * 0.1], [0.16, 0.78, s * 0.07], 0.008, rubD); }
+        if (!lo) for (let i = 0; i < 3; i++) T.blob(c, 0.125 * b, 0.62 + i * 0.05, -0.07 + i * 0.07, 0.014, 0.02, 0.014, GL(1.0 + 0.2 * i), 1, 0, { seg: 6, rows: 4 });   // reagent vials on the chest
+        T.rod(c, [px - 0.015, 0.7, 0.114], [px - 0.015, 0.74, 0.114], 0.016, tk, { seg: 8 });
+        T.box(c, 0.118 * b, 0.82, 0, 0.012, 0.03, 0.12, C('#b8b030', 15, 0.5)); // hazard band
+      } else if (key === 'm_spy') {
+        const blk = C('#0e1114', 5, 0.5);
+        T.box(c, 0.056, 0.885, 0, 0.014, 0.05, 0.078, blk);                       // black half mask
+        T.blob(c, 0.064, 0.93, 0.024, 0.01, 0.014, 0.014, GL(2.2)); T.box(c, 0.068, 0.93, -0.01, 0.004, 0.006, 0.04, GL(1.0));  // cyclops lens + slit
+        T.loft(c, [[-0.01, 0.82, 0, 0.074, 0.098], [-0.008, 0.865, 0, 0.07, 0.092], [0.0, 0.9, 0, 0.056, 0.074]], C('#14181c', 15, 0.8), 11);   // raised collar
+        T.rod(c, [-0.06, 0.52, 0.0], [-0.05, 0.78, -0.07], 0.01, C('#4a4e52', 4, 0.3)); T.box(c, -0.06, 0.8, -0.075, 0.03, 0.01, 0.03, ironD);                // blade across the back
+        T.box(c, 0.05, 0.4, 0.132 * bulk, 0.04, 0.12, 0.04, ironD);              // thigh holster
+        for (const s of [-1, 1]) spike(0.0, 0.845, s * 0.15 * bulk, 0, 0.03, s * 0.025, 0.008, ironD);
+      } else if (key === 'm_engineer') {
+        const heat = C('#2a2220', 15, 0.8);
+        if (nation === 'skarn') { T.rod(c, [0.04, 0.85, 0.105 * bulk], [0.045, 0.58, -0.105 * bulk], 0.016, C('#c8602a', 15, 0.9)); T.box(c, -0.14, 0.66, 0.11, 0.03, 0.05, 0.03, C('#8a8e94', 4, 0.3)); }
+        else if (nation === 'caldera') { T.box(c, 0.1 * b, 0.45, 0, 0.012, 0.22, 0.12 * bulk, heat); T.box(c, 0.108 * b, 0.55, 0, 0.004, 0.014, 0.1, GL(1.8)); }
+        else if (nation === 'norvale') { T.rod(c, [px - 0.01, 0.62, -0.1], [px - 0.01, 0.62, 0.1], 0.052, C('#d8dccf', 4, 0.5), { seg: 12 }); T.rod(c, [px - 0.016, 0.62, -0.1], [px - 0.016, 0.62, 0.1], 0.036, C('#d8b010', 15, 0.5), { seg: 12 }); }
+        else if (nation === 'meridian') { T.rod(c, [px, 0.8, 0.05], [px - 0.03, 1.1, 0.05], 0.003, GUN); T.blob(c, px - 0.03, 1.1, 0.05, 0.014, 0.014, 0.014, GL(1.6)); T.box(c, 0.118 * b, 0.7, 0, 0.012, 0.14, 0.16, C('#e07a18', 15, 0.7)); }
+      }
+    }
+
     // ---------------------------------------------------------------- the soldier
     function soldier(api, d, key) {
+      { const sp = SPEC[key] && SPEC[key][d.nation]; if (sp) d = Object.assign({}, d, sp); }
       const lo = d.lo, T = tools(api.body, lo), v = d.variant || 0;
       const nat = d.champ ? null : UNIFORMS[d.nation];
       const base = UNIFORMS[d.faction] || UNIFORMS.meadow;
@@ -964,6 +1103,7 @@ var MC = globalThis.MC || (globalThis.MC = {});
 
       head(T, D, Uh, skin, hair, suit, gear, lo);
       if (d.champ || key === 'm_hero' || key === 'e_hero') champion(T, key, d, bulk, b, lo);
+      else if (nat) special(T, key, d.nation, { lo, bulk, b });
       if (nat && !d.champ && ['varkos', 'ashkar', 'hollowmere', 'tundrak'].includes(d.nation)) {
         if (D.head === 'ember_' + d.nation) emberHead(T, d.nation, { lo, v });
         emberKit(T, d.nation, { lo, bulk, b, v, armour: d.armour, suitMat: suit });
@@ -980,40 +1120,128 @@ var MC = globalThis.MC || (globalThis.MC = {});
       api.muzzle = grip ? grip.muzzle.slice() : [0.3, 0.75];
     }
 
-    // ---------------------------------------------------------------- military working dog
+    // ---------------------------------------------------------------- war dogs: a different breed and harness per nation
+    const DOGS = {
+      skarn: { fur: '#59626c', saddle: '#2c343c', tan: '#7a8590', gear: '#262b32', eye: '#5ac8ff', L: 1.07, W: 0.9, M: 1.22, ears: 1.25 },
+      caldera: { fur: '#1a1618', saddle: '#0c0a0a', tan: '#2a2426', gear: '#171312', eye: '#ff6a10', L: 1.0, W: 1.14, M: 0.9, ears: 0.8 },
+      norvale: { fur: '#cfcab8', saddle: '#8e8e7a', tan: '#e4dfce', gear: '#50604e', eye: '#6cffb4', L: 1.02, W: 1.02, M: 1.0, ears: 1.1 },
+      meridian: { fur: '#1c2c3c', saddle: '#0c1822', tan: '#2e4656', gear: '#141e28', eye: '#40f0e0', L: 1.12, W: 0.86, M: 1.12, ears: 1.2 },
+      varkos: { fur: '#3a1e18', saddle: '#1a0c0a', tan: '#5a2c22', gear: '#2e211d', eye: '#ff2a14', L: 0.98, W: 1.24, M: 0.78, ears: 0.55 },
+      ashkar: { fur: '#b08a54', saddle: '#7a5a34', tan: '#d4b880', gear: '#5a4328', eye: '#ff8a1a', L: 1.08, W: 0.84, M: 1.15, ears: 1.5 },
+      hollowmere: { fur: '#4a5230', saddle: '#262c16', tan: '#6a6c3a', gear: '#262414', eye: '#a8ff28', L: 1.03, W: 0.95, M: 1.0, ears: 0.5 },
+      tundrak: { fur: '#aeb4ba', saddle: '#6a7076', tan: '#d8dde1', gear: '#4e545c', eye: '#7fe8ff', L: 1.06, W: 1.2, M: 1.0, ears: 0.9 },
+    };
     function dog(api, d) {
-      const lo = d.lo, T = tools(api.body, lo);
-      const fur = C(d.fur, 3, 1), saddle = C(d.saddle, 3, 1), tan = C(d.tan || d.fur, 3, 1), gear = C(d.gear, 15, 0.8);
-      const nose = C('#0e0c0c', 5, 0.5);
+      const lo = d.lo, T = tools(api.body, lo), P = DOGS[d.nation] || {}, nation = DOGS[d.nation] ? d.nation : null;
+      const L = P.L || 1, W = P.W || 1, M = P.M || 1, ES = P.ears || 1;
+      const X = (x) => x * L, XM = (x) => (0.3 + (x - 0.3) * M) * L;
+      const fur = C(P.fur || d.fur, 3, 1), saddle = C(P.saddle || d.saddle, 3, 1), tan = C(P.tan || d.tan || d.fur, 3, 1), gear = C(P.gear || d.gear, 15, 0.8);
+      const nose = C('#0e0c0c', 5, 0.5), eye = C(P.eye || '#ff2a14', 8, 0.2, 0, 1.9), GLc = (e) => C(P.eye || '#ff2a14', 8, 0.2, 0, e || 1.6);
+      const iron = C('#34322f', 4, 0.42), ironD = C('#17161a', 4, 0.5), fang = C('#e6e0cc', 15, 0.5), bone = C('#cfc6ae', 15, 0.8);
+      const spike = (x, y, z, dx, dy, dz, r, m) => T.rod(14, [x, y, z], [x + dx, y + dy, z + dz], r, m, { r2: 0.002, seg: 5 });
       for (const f of [-1, 1]) for (const s of [-1, 1]) {
-        const code = f * s > 0 ? 17 : 18, x = 0.17 * f, z = s * 0.062;
+        const code = f * s > 0 ? 17 : 18, x = 0.17 * f, z = s * 0.062 * (0.8 + 0.2 * W);
         const hind = f < 0;
         T.loft(code, [[x, 0.33, z * 0.9, hind ? 0.062 : 0.048, 0.032, 0.1, 0], [x + (hind ? 0.02 : 0), 0.24, z, hind ? 0.048 : 0.033, 0.028, 0.9, 0],
           [x - (hind ? 0.035 : 0.005), 0.155, z, 0.024, 0.022, 1, 0.4], [x - (hind ? 0.02 : 0), 0.08, z, 0.02, 0.02, 1, 1], [x, 0.03, z, 0.023, 0.024, 1, 1]], tan, 9);
         T.blob(code, x + 0.018, 0.02, z, 0.038, 0.022, 0.028, tan, 1, 1);
+        if (!lo) for (const q of [-1, 0, 1]) T.rod(code, [x + 0.05, 0.012, z + q * 0.012], [x + 0.068, 0.014, z + q * 0.017], 0.004, nose, { r2: 0.0015, seg: 4 });   // claws
       }
-      T.loft(14, [[-0.235, 0.33, 0, 0.04, 0.04, 0], [-0.19, 0.325, 0, 0.082, 0.072, 0], [-0.08, 0.315, 0, 0.07, 0.064, 0], [0.04, 0.308, 0, 0.088, 0.077, 0], [0.13, 0.318, 0, 0.102, 0.08, 0], [0.2, 0.345, 0, 0.072, 0.064, 0]], fur, 13);
-      T.loft(14, [[-0.215, 0.36, 0, 0.042, 0.055, 0], [-0.13, 0.362, 0, 0.042, 0.072, 0], [0.0, 0.352, 0, 0.042, 0.068, 0], [0.12, 0.372, 0, 0.048, 0.072, 0], [0.19, 0.39, 0, 0.034, 0.05, 0]], saddle, 13);
+      const br = (x, y, ra, rb) => [X(x), y, 0, ra, rb * W, 0];
+      T.loft(14, [br(-0.235, 0.33, 0.04, 0.04), br(-0.19, 0.325, 0.082, 0.072), br(-0.08, 0.315, 0.07, 0.064), br(0.04, 0.308, 0.088, 0.077), br(0.13, 0.318, 0.102, 0.08), br(0.2, 0.345, 0.072, 0.064)], fur, 13);
+      T.loft(14, [br(-0.215, 0.36, 0.042, 0.055), br(-0.13, 0.362, 0.042, 0.072), br(0.0, 0.352, 0.042, 0.068), br(0.12, 0.372, 0.048, 0.072), br(0.19, 0.39, 0.034, 0.05)], saddle, 13);
       // neck, head, muzzle
-      T.loft(14, [[0.15, 0.34, 0, 0.085, 0.066, 0], [0.225, 0.42, 0, 0.062, 0.05, 0], [0.27, 0.485, 0, 0.05, 0.047, 0]], fur, 11);
-      T.blob(14, 0.29, 0.503, 0, 0.065, 0.056, 0.055, fur, 0);
-      T.loft(14, [[0.32, 0.492, 0, 0.038, 0.036, 0], [0.375, 0.482, 0, 0.026, 0.026, 0], [0.425, 0.48, 0, 0.022, 0.022, 0]], saddle, 9);
-      T.loft(14, [[0.3, 0.462, 0, 0.022, 0.03, 0], [0.36, 0.452, 0, 0.013, 0.021, 0], [0.405, 0.45, 0, 0.01, 0.015, 0]], tan, 8);
-      T.blob(14, 0.434, 0.488, 0, 0.018, 0.016, 0.021, nose, 0);
+      T.loft(14, [br(0.15, 0.34, 0.085, 0.066), br(0.225, 0.42, 0.062, 0.05), br(0.27, 0.485, 0.05, 0.047)], fur, 11);
+      T.blob(14, X(0.29), 0.503, 0, 0.065, 0.056, 0.055 * (0.9 + 0.1 * W), fur, 0);
+      T.loft(14, [[XM(0.32), 0.492, 0, 0.038, 0.036 * W, 0], [XM(0.375), 0.482, 0, 0.026, 0.026 * W, 0], [XM(0.425), 0.48, 0, 0.022, 0.022 * W, 0]], saddle, 9);
+      T.loft(14, [[XM(0.3), 0.462, 0, 0.022, 0.03 * W, 0], [XM(0.36), 0.452, 0, 0.013, 0.021 * W, 0], [XM(0.405), 0.45, 0, 0.01, 0.015 * W, 0]], tan, 8);
+      T.blob(14, XM(0.434), 0.488, 0, 0.018, 0.016, 0.021, nose, 0);
+      T.box(14, X(0.3), 0.527, 0, 0.03, 0.014, 0.1 * (0.8 + 0.2 * W), saddle, { rz: -0.3 });   // heavy scowling brow
+      // ears
       for (const s of [-1, 1]) {
-        T.loft(14, [[0.275, 0.535, s * 0.034, 0.022, 0.029, 0], [0.268, 0.572, s * 0.043, 0.013, 0.02, 0], [0.262, 0.605, s * 0.049, 0.003, 0.005, 0]], saddle, 7);
-        T.blob(14, 0.338, 0.522, s * 0.032, 0.008, 0.008, 0.008, C('#3a1c08', 5, 0.3), 0);
+        T.loft(14, [[X(0.275), 0.535, s * 0.034, 0.022 * ES, 0.029, 0], [X(0.268), 0.535 + 0.037 * ES, s * 0.043, 0.013 * ES, 0.02, 0], [X(0.262), 0.535 + 0.07 * ES, s * 0.049, 0.003, 0.005, 0]], saddle, 7);
+        T.blob(14, X(0.338), 0.522, s * 0.032, 0.008, 0.008, 0.008, C('#3a1c08', 5, 0.3), 0);
       }
-      for (const s of [-1, 1]) T.blob(14, 0.335, 0.513, s * 0.03, 0.011, 0.007, 0.012, C('#ff2a14', 8, 0.2, 0, 1.6), 0);
-      if (d.spiked) for (let i = 0; i < 5; i++) T.rod(14, [0.19 - i * 0.07, 0.385 + (i === 0 ? 0.03 : 0.01), 0], [0.19 - i * 0.07, 0.44 + (i === 0 ? 0.03 : 0.01), 0], 0.012, GUNL, { r2: 0.002 });
-      T.loft(14, [[-0.22, 0.345, 0, 0.03, 0.03, 0], [-0.3, 0.3, 0, 0.032, 0.032, 0], [-0.375, 0.24, 0, 0.026, 0.026, 0], [-0.43, 0.215, 0, 0.008, 0.008, 0]], saddle, 9);
+      for (const s of [-1, 1]) T.blob(14, X(0.335), 0.513, s * 0.03, 0.012, 0.008, 0.013, eye, 0);
+      // fangs
+      if (!lo) for (const s of [-1, 1]) spike(XM(0.41), 0.466, s * 0.012, 0.004, -0.026, s * 0.002, 0.005, fang);
+      // tail
+      if (nation === 'varkos' || nation === 'hollowmere') T.loft(14, [br(-0.22, 0.345, 0.03, 0.03), br(-0.28, 0.33, 0.026, 0.026), br(-0.31, 0.31, 0.01, 0.01)], saddle, 8);
+      else T.loft(14, [br(-0.22, 0.345, 0.03, 0.03), br(-0.3, 0.3, 0.032, 0.032), br(-0.375, 0.24, 0.026, 0.026), br(-0.43, 0.215, 0.008, 0.008)], saddle, 9);
       // working vest, collar and team patches
-      T.loft(14, [[-0.04, 0.318, 0, 0.092, 0.086, 0], [0.04, 0.318, 0, 0.102, 0.093, 0], [0.13, 0.33, 0, 0.112, 0.095, 0]], gear, 13);
-      T.box(14, 0.045, 0.428, 0, 0.11, 0.028, 0.08, gear, {}, 0);
-      T.box(14, 0.045, 0.446, 0, 0.075, 0.012, 0.055, TEAM, {}, 0);
-      for (const s of [-1, 1]) { T.box(14, 0.045, 0.34, s * 0.098, 0.1, 0.07, 0.028, gear, {}, 0); T.box(14, 0.045, 0.35, s * 0.114, 0.066, 0.042, 0.008, TEAM, {}, 0); }
-      T.loft(14, [[0.19, 0.385, 0, 0.078, 0.064, 0], [0.212, 0.41, 0, 0.07, 0.058, 0]], TEAM, 12);
-      api.muzzle = [0.45, 0.48];
+      T.loft(14, [br(-0.04, 0.318, 0.092, 0.086), br(0.04, 0.318, 0.102, 0.093), br(0.13, 0.33, 0.112, 0.095)], gear, 13);
+      T.box(14, X(0.045), 0.428, 0, 0.11, 0.028, 0.08 * W, gear, {}, 0);
+      T.box(14, X(0.045), 0.446, 0, 0.075, 0.012, 0.055 * W, TEAM, {}, 0);
+      for (const s of [-1, 1]) { T.box(14, X(0.045), 0.34, s * 0.098 * W, 0.1, 0.07, 0.028, gear, {}, 0); T.box(14, X(0.045), 0.35, s * 0.114 * W, 0.066, 0.042, 0.008, TEAM, {}, 0); }
+      T.loft(14, [[X(0.19), 0.385, 0, 0.078, 0.064 * W], [X(0.212), 0.41, 0, 0.07, 0.058 * W]], nation === 'norvale' ? C('#d8b010', 15, 0.5) : TEAM, 12);
+      // spiked collar: a ring of studs around the neck
+      const collarM = nation === 'ashkar' ? bone : nation === 'varkos' || nation === 'tundrak' || nation === 'caldera' ? iron : GUNL;
+      const nspike = lo ? 4 : 7;
+      for (let i = 0; i < nspike; i++) {
+        const a = (i / nspike) * 6.283 + 0.4, cy = 0.405 + Math.cos(a) * 0.068, cz = Math.sin(a) * 0.062 * W;
+        spike(X(0.2) - Math.cos(a) * 0.006, cy, cz, 0.004, Math.cos(a) * (d.spiked || nation ? 0.034 : 0.02), Math.sin(a) * 0.034 * W, 0.0095, collarM);
+      }
+      if (lo) return void (api.muzzle = [XM(0.45), 0.48]);
+      // ---- national breed and harness
+      const back = (i, n, h, m) => T.box(14, X(0.14 - i * (0.34 / (n - 1))), 0.392 + h / 2, 0, 0.075, h, 0.085 * W, m, { rz: 0.0 });
+      if (nation === 'skarn') {
+        T.rod(14, [X(0.0), 0.41, 0.0], [X(-0.02), 0.62, 0.0], 0.0035, ironD);
+        T.box(14, X(-0.04), 0.6, 0.0, 0.006, 0.035, 0.09, C('#ff7a20', 15, 0.8), { rz: 0.15 });
+        T.rod(14, [X(0.0), 0.345, 0.085 * W], [X(0.0), 0.345, -0.085 * W], 0.034, C('#c8602a', 15, 0.9), { seg: 9 });        // climbing rope coil over the barrel
+        T.rod(14, [X(0.0), 0.345, 0.085 * W], [X(0.0), 0.345, -0.085 * W], 0.025, C('#8a8e94', 15, 0.9), { seg: 9 });
+        T.box(14, X(0.3), 0.512, 0, 0.012, 0.01, 0.07, GLc(1.0));
+        for (let i = 0; i < 3; i++) back(i, 3, 0.012, C('#3a4450', 4, 0.5));
+      } else if (nation === 'caldera') {
+        for (let i = 0; i < 4; i++) back(i, 4, 0.028, C('#161416', 4, 0.5));
+        for (const s of [-1, 1]) { T.rod(14, [X(-0.12), 0.33, s * 0.074 * W], [X(0.12), 0.335, s * 0.086 * W], 0.007, GLc(1.9)); spike(X(0.26), 0.545, s * 0.045, -0.03, 0.04, s * 0.01, 0.012, C('#161416', 4, 0.5)); }
+        T.box(14, X(0.28), 0.56, 0, 0.1, 0.016, 0.02, C('#161416', 4, 0.5));
+        for (let i = 0; i < 3; i++) T.blob(14, X(0.16 - i * 0.14), 0.41, 0, 0.018, 0.01, 0.018, GLc(1.8), 1, 0, { seg: 5, rows: 3 });
+      } else if (nation === 'norvale') {
+        const hz = C('#d8b010', 15, 0.5), blk = C('#14161a', 15, 0.6);
+        for (let i = 0; i < 6; i++) T.box(14, X(0.2) + 0.0, 0.414 + 0.0, (i - 2.5) * 0.02, 0.022, 0.03, 0.01, i & 1 ? blk : hz);
+        T.box(14, X(0.3), 0.526, 0, 0.034, 0.018, 0.11, C('#101a14', 8, 0.2, 0.2, 0.2)); T.box(14, X(0.318), 0.526, 0, 0.004, 0.008, 0.1, GLc(1.7));   // sensor visor
+        for (const s of [-1, 1]) { T.box(14, X(-0.1), 0.34, s * 0.112 * W, 0.08, 0.07, 0.03, C('#cfd4c6', 4, 0.5)); T.box(14, X(-0.1), 0.34, s * 0.129 * W, 0.04, 0.012, 0.004, hz); }
+        T.rod(14, [X(-0.18), 0.4, 0.04], [X(-0.2), 0.58, 0.04], 0.003, ironD);
+      } else if (nation === 'meridian') {
+        for (let i = 0; i < 4; i++) T.box(14, X(0.14 - i * 0.1), 0.404 + i * 0.0, 0, 0.07 - i * 0.01, 0.03 - i * 0.004, 0.006, C('#1c4a52', 4, 0.4), { rz: -0.35 });   // dorsal fins
+        T.box(14, X(0.3), 0.524, 0, 0.034, 0.016, 0.1, C('#06161a', 8, 0.1, 0.2, 0.25)); T.box(14, X(0.318), 0.524, 0, 0.004, 0.008, 0.095, GLc(1.8));
+        T.rod(14, [X(-0.22), 0.36, 0.0], [X(-0.34), 0.56, 0.0], 0.0035, ironD); T.blob(14, X(-0.34), 0.565, 0, 0.01, 0.01, 0.01, GLc(1.6));
+        T.box(14, X(0.0), 0.396, 0, 0.1, 0.012, 0.024 * W, TEAM);
+        for (const s of [-1, 1]) T.box(14, X(-0.04), 0.35, s * 0.1 * W, 0.07, 0.03, 0.006, C('#e0e4d8', 15, 0.5));
+      } else if (nation === 'varkos') {
+        const ox = C('#6a1812', 15, 0.7);
+        for (const s of [-1, 1]) { T.box(14, X(0.02), 0.34, s * 0.112 * W, 0.2, 0.1, 0.014, iron); T.box(14, X(0.02), 0.395, s * 0.112 * W, 0.2, 0.012, 0.016, ox); for (const x2 of [-0.05, 0.02, 0.09]) T.blob(14, X(x2), 0.34, s * 0.122 * W, 0.006, 0.006, 0.006, BRASS, 1, 0, { seg: 4, rows: 3 }); }
+        T.box(14, X(0.12), 0.405, 0, 0.1, 0.014, 0.1 * W, iron); T.box(14, X(0.18), 0.43, 0, 0.04, 0.012, 0.09 * W, ox);
+        for (const z of [-0.026, 0, 0.026]) T.rod(14, [XM(0.31), 0.456, z * W], [XM(0.445), 0.462, z * W * 0.8], 0.005, iron);   // muzzle cage
+        T.rod(14, [XM(0.445), 0.47, -0.03 * W], [XM(0.445), 0.47, 0.03 * W], 0.005, iron); T.rod(14, [XM(0.38), 0.452, -0.03 * W], [XM(0.38), 0.452, 0.03 * W], 0.005, iron);
+        T.box(14, X(0.3), 0.545, 0, 0.1, 0.01, 0.07, iron);                                                                       // forehead plate
+        for (let i = 0; i < 3; i++) spike(X(0.04 - i * 0.12), 0.405, 0, 0, 0.06, 0, 0.014, iron);
+      } else if (nation === 'ashkar') {
+        const cl = C('#7a3a22', 15, 0.96), clS = C('#bfa26a', 15, 0.96), rust = C('#7a4a2a', 4, 0.7);
+        T.loft(14, [[X(0.17), 0.37, 0, 0.098, 0.074 * W], [X(0.2), 0.4, 0, 0.082, 0.066 * W]], cl, 11);
+        T.box(14, X(0.04), 0.398, 0.02, 0.1, 0.014, 0.07, rust, { rz: 0.05 }); for (const z of [-0.012, 0.05]) T.blob(14, X(0.01), 0.41, z, 0.006, 0.006, 0.006, ironD, 1, 0, { seg: 4, rows: 3 });
+        for (let i = 0; i < 3; i++) T.rod(14, [X(0.19), 0.32 - i * 0.012, (i - 1) * 0.04 * W], [X(0.19) + 0.004, 0.26 - i * 0.02, (i - 1) * 0.045 * W], 0.004, i & 1 ? clS : cl, { r2: 0.0015, seg: 4 });
+        spike(X(0.19), 0.31, 0.085 * W, 0, -0.045, 0.004, 0.0035, bone); T.blob(14, X(0.19), 0.255, 0.087 * W, 0.012, 0.016, 0.01, bone, 1, 0, { seg: 5, rows: 3 });
+        T.box(14, X(0.3), 0.52, 0.037 * W, 0.04, 0.004, 0.003, C('#8a2a20', 5, 0.5), { rz: 0.5 });                                     // old scar
+        for (let i = 0; i < 3; i++) T.rod(14, [X(-0.3), 0.3, 0.0], [X(-0.34 - i * 0.02), 0.27 - i * 0.03, (i - 1) * 0.03], 0.004, clS, { r2: 0.0015, seg: 4 });
+      } else if (nation === 'hollowmere') {
+        const rub = C('#2a2e18', 5, 0.55), tk = C('#5c6430', 15, 0.55), moss = C('#4a5a1e', 3, 1);
+        T.blob(14, XM(0.36), 0.474, 0, 0.044, 0.038, 0.04 * (0.8 + 0.2 * W), rub);                                                  // respirator muzzle
+        for (const s of [-1, 1]) { T.rod(14, [XM(0.39), 0.458, s * 0.03], [XM(0.41), 0.43, s * 0.042], 0.016, iron); T.blob(14, XM(0.38), 0.5, s * 0.026, 0.01, 0.01, 0.012, GLc(1.6)); }
+        T.rod(14, [XM(0.33), 0.48, 0.0], [X(0.2), 0.45, 0.07], 0.007, rub); T.rod(14, [X(0.2), 0.45, 0.07], [X(0.0), 0.43, 0.06], 0.007, rub);
+        T.rod(14, [X(-0.06), 0.4, 0.0], [X(-0.06), 0.52, 0.0], 0.034, tk, { seg: 9 }); T.rod(14, [X(-0.06), 0.45, 0.0], [X(-0.06), 0.47, 0.0], 0.037, GLc(1.0), { seg: 9 });   // reagent drum
+        for (let i = 0; i < 5; i++) spike(X(0.16 - i * 0.09), 0.39, 0, 0.0, 0.04 + (i & 1) * 0.015, 0.0, 0.007, rub);
+        T.blob(14, X(-0.12), 0.4, 0.04, 0.034, 0.014, 0.03, moss, 1, 0, { seg: 5, rows: 3 });
+      } else if (nation === 'tundrak') {
+        const furW = C('#d8dde1', 3, 1), furG = C('#7c8288', 3, 1), frost = C('#f2f7fb', 3, 1);
+        for (let i = 0; i < 9; i++) { const a = (i / 9) * 6.283; T.blob(14, X(0.2) - 0.02, 0.4 + Math.cos(a) * 0.075, Math.sin(a) * 0.07 * W, 0.034, 0.028, 0.03, i & 1 ? furW : furG, 1, 0, { seg: 5, rows: 3 }); }
+        T.box(14, XM(0.33), 0.478, 0, 0.034, 0.05, 0.075 * (0.8 + 0.2 * W), iron);                                                    // iron half-muzzle
+        for (const z of [-0.02, 0, 0.02]) T.box(14, XM(0.352), 0.472, z, 0.004, 0.04, 0.004, ironD);
+        for (let i = 0; i < 3; i++) back(i, 3, 0.02, iron);
+        T.blob(14, X(0.0), 0.405, 0, 0.07, 0.014, 0.06 * W, frost, 1, 0, { seg: 6, rows: 3 });
+        T.rod(14, [X(0.08), 0.35, 0.1 * W], [X(0.08), 0.28, 0.0], 0.005, iron); T.rod(14, [X(0.08), 0.28, 0.0], [X(0.08), 0.35, -0.1 * W], 0.005, iron);   // chain
+      }
+      api.muzzle = [XM(0.45), 0.48];
     }
 
     return { CR, soldier, dog };
